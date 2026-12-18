@@ -1,0 +1,27 @@
+{
+  "name": "biliaudio",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vue-tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "bundle": "python3 scripts/package.py"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.8.0",
+    "element-plus": "^2.9.0",
+    "lucide-vue-next": "^0.468.0",
+    "pinia": "^2.3.1",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.8.0",
+    "@vitejs/plugin-vue": "^5.2.0",
+    "sass": "^1.89.0",
+    "typescript": "~5.8.3",
+    "vite": "^5.4.19",
+    "vue-tsc": "^2.2.10"
+  }
+}

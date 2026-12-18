@@ -1,0 +1,215 @@
+<script setup lang="ts">
+import {ref,computed,onMounted,onUnmounted} from 'vue'
+import {ElMessage,ElMessageBox,ElCheckbox,ElDialog,ElSwitch,ElSelect,ElOption,ElInput} from 'element-plus'
+import {AudioLines,Plus,ClipboardPaste,FolderOpen,Headphones,ArrowRight,ArrowUpRight,Download,Play,Pause,History,Settings2,Trash2,RotateCw,CircleHelp,ListMusic,Search,ChevronRight,UserRound,X,Check,FileAudio2,LoaderCircle,TriangleAlert,Link2,Layers3,ChevronDown,Music2,LogOut,SquareArrowOutUpRight} from 'lucide-vue-next'
+import {api,type Snapshot,type Job,type Catalog,type Options} from './api'
+import Art from './Art.vue'
+type Page='new'|'queue'|'history'|'settings'
+const nav=[{id:'new',label:'提取音频',icon:Plus},{id:'queue',label:'下载队列',icon:ListMusic},{id:'history',label:'下载历史',icon:History}] as const
+const page=ref<Page>('new'),text=ref(''),search=ref(''),range=ref(''),batch=ref(false),busy=ref(false),adding=ref(false)
+const state=ref<Snapshot>(),opts=ref<Options>(),cat=ref<Catalog>(),checks=ref<boolean[]>([]),more=ref(false),auth=ref(false),waiting=ref(false),remember=ref(false),error=ref(''),warnings=ref<string[]>([])
+const current=computed(()=>cat.value?.rows[0]?.item)
+const indices=computed(()=>checks.value.flatMap((v,i)=>v?[i]:[]))
+const estimate=computed(()=>{
+ const rows=cat.value?.rows;if(!rows||!opts.value)return ''
+ let time=0;for(const i of indices.value){const t=rows[i]?.item.duration;if(!t)return '';time+=t}
+ return time>0?'约 '+(time*opts.value.rate/8000).toFixed(1)+' MB':''
+})
+const jobs=computed(()=>(state.value?.jobs||[]).filter(j=>(page.value==='history'?['done','missing'].includes(j.status):!['done','missing'].includes(j.status)) && (j.track.title+j.track.album+j.track.artist).toLowerCase().includes(search.value.toLowerCase())))
+const pages=computed(()=>page.value==='settings'?'偏好设置':nav.find(v=>v.id===page.value)?.label)
+function change(p:Page){page.value=p;search.value='';range.value=''}
+function duration(n:number){return n?[...(n>=3600?[Math.floor(n/3600)]:[]),Math.floor(n%3600/60),n%60].map(k=>String(k).padStart(2,'0')).join(':'):'—'}
+function msg(e:unknown){return e instanceof Error?e.message:String(e)}
+function fail(e:unknown){ElMessage.error(msg(e))}
+async function safe(op:string,data={}){try{await api(op,data)}catch(e){fail(e)}}
+let timer=0,fetching=false,checking=false
+async function refresh(){
+ if(fetching)return
+ fetching=true
+ try{
+  const v=await api<Snapshot>('state')
+  if(!opts.value)opts.value={...v.options}
+  const changed=state.value&&state.value.jobs.map(j=>j.status).join()!==v.jobs.map(j=>j.status).join()
+  state.value=v
+  if(changed&&cat.value&&!busy.value&&!adding.value)sync(await api<Catalog>('catalog'),false)
+ }catch(e){if(!state.value)error.value=msg(e)}
+ finally{fetching=false}
+}
+function sync(c:Catalog,reset:boolean){
+ opts.value={...c.options}
+ if(!c.id)return
+ const old=cat.value
+ checks.value=c.rows.map((v,i)=>reset||old?.id!==c.id||old.rows[i]?.busy!==v.busy||old.rows[i]?.done!==v.done?v.checked:checks.value[i]&&!v.busy)
+ cat.value=c
+}
+async function prefs(part:Partial<Options>){
+ if(!opts.value)return
+ const reset='skip' in part
+ try{sync(await api<Catalog>('prefs',{options:{...opts.value,...part}}),reset)}catch(e){fail(e)}
+}
+async function choose(){try{sync(await api<Catalog>('choose'),true)}catch(e){fail(e)}}
+async function paste(){try{const s=await api<string>('clipboard');batch.value=s.trim().includes('\n');text.value=s.trim();error.value=''}catch(e){fail(e)}}
+async function parse(url?:string){
+ if(busy.value)return
+ if(url){text.value=url;batch.value=false;change('new')}
+ if(!text.value.trim()){error.value='请先粘贴一个链接或 BV 号';return}
+ busy.value=true;error.value='';cat.value=undefined;range.value='';warnings.value=[]
+ try{const v=await api<Catalog>('parse',{text:text.value});sync(v,true);warnings.value=v.warnings||[]}
+ catch(e){error.value=msg(e)}
+ finally{busy.value=false}
+}
+function pick(mode:string){
+ const inRange=new Set<number>()
+ if(mode==='range'){
+   for(const part of range.value.replaceAll('，',',').split(',')){
+    const m=/^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part)
+    if(!m||+m[1]<1||+(m[2]||m[1])>checks.value.length||+(m[2]||m[1])<+m[1]){ElMessage.warning('请输入列表中的序号，例如 1-5,8');return}
+    for(let i=+m[1];i<=+(m[2]||m[1]);i++)inRange.add(i)
+   }
+ }
+ const rows=cat.value?.rows||[]
+ checks.value=rows.map((row,i)=>!row.busy&&(mode==='range'?inRange.has(i+1):mode==='all'?true:mode==='invert'?!checks.value[i]:mode==='new'?!row.done:false))
+}
+async function add(){
+ if(!cat.value||adding.value||!indices.value.length)return
+ adding.value=true
+ try{
+  const count=await api<number>('add',{id:cat.value.id,indices:indices.value})
+  if(count){ElMessage.success('已加入 '+count+' 个任务');change('queue');await refresh()}
+  else ElMessage.info('所选曲目已在队列或下载历史中')
+  sync(await api<Catalog>('catalog'),true)
+ }catch(e){fail(e)}finally{adding.value=false}
+}
+async function action(action:string,id=''){
+ if(['clear','remove'].includes(action)){
+  try{await ElMessageBox.confirm(action==='clear'?'保留音频文件。清空记录后将无法识别这些已下载曲目。':'移除记录和未完成的临时文件，已导出的音频会保留。','确认移除',{confirmButtonText:'移除',cancelButtonText:'取消'})}catch{return}
+ }
+ await safe('action',{id,action});await refresh()
+}
+function show(j:Job,play=false){safe('show',{id:j.id,play})}
+async function login(){
+ try{await api('login');waiting.value=true}catch(e){fail(e)}
+}
+async function check(){
+ if(!waiting.value||checking)return
+ checking=true
+ try{
+  const r=await api<string>('check',{remember:remember.value})
+  if(r!=='waiting'){waiting.value=false;if(r==='ok'){auth.value=false;ElMessage.success('已获取登录状态');await refresh();if(error.value.includes('登录')&&text.value)await parse()}}
+ }catch(e){waiting.value=false;fail(e)}
+ finally{checking=false}
+}
+async function logout(){await safe('logout');waiting.value=false;auth.value=false;remember.value=false;await refresh()}
+onMounted(()=>{refresh();timer=window.setInterval(()=>{refresh();check()},1100)})
+onUnmounted(()=>clearInterval(timer))
+</script>
+<template>
+<div class="shell">
+ <aside>
+  <div class="brand" data-tauri-drag-region><span class="logo"><AudioLines :size="23" :stroke-width="2.5"/></span>BiliAudio</div>
+  <nav>
+   <button v-for="n in nav" :key="n.id" :class="{active:page===n.id}" @click="change(n.id)"><component :is="n.icon" :size="18"/>{{n.label}}<small v-if="n.id==='queue'&&state?.active">{{state.active}}</small></button>
+  </nav>
+  <div class="spacer"></div>
+  <nav><button @click="safe('folder')"><FolderOpen/>保存目录</button><button @click="safe('help')"><CircleHelp/>操作手册<ArrowUpRight class="end" :size="14"/></button><button :class="{active:page==='settings'}" @click="change('settings')"><Settings2/>偏好设置</button></nav>
+ </aside>
+ <main>
+  <header data-tauri-drag-region><strong>{{pages}}</strong><button class="account" @click="auth=true"><UserRound :size="15"/>{{state?.logged?'已登录 B 站':'登录 B 站'}}<ChevronDown :size="13"/></button></header>
+  <div v-if="state?.notice" class="note"><TriangleAlert/>{{state.notice}}<button @click="action('resume')">继续队列</button></div>
+  <section v-if="page==='new'" class="view">
+   <div class="hero" :class="{compact:cat}">
+    <Art v-if="!cat"/>
+    <template v-if="!cat"><h1>把视频，存成声音</h1><p>粘贴 B 站视频或合集链接，提取音频到本机。</p></template>
+    <div class="input" :class="{multi:batch}">
+     <Link2 :size="19"/>
+     <textarea v-if="batch" v-model="text" rows="3" placeholder="每行一个视频链接、BV 号或合集地址" @keydown.meta.enter.prevent="parse()" @keydown.ctrl.enter.prevent="parse()"/>
+     <input v-else v-model="text" placeholder="粘贴视频链接、BV 号或合集地址" @keydown.enter="parse()" @paste="e=>{const t=e.clipboardData?.getData('text')||'';if(t.trim().includes('\n')){e.preventDefault();batch=true;text=t.trim()}}"/>
+     <button v-if="text" title="清空" @click="text='';cat=undefined;error='';warnings=[]"><X :size="17"/></button>
+     <button class="paste" title="粘贴" @click="paste"><ClipboardPaste :size="17"/></button>
+     <button class="primary" :disabled="busy" @click="parse()"><LoaderCircle v-if="busy" class="spin"/>{{busy?'解析中':'解析'}}<ArrowRight v-if="!busy" :size="16"/></button>
+    </div>
+    <div class="row herofoot"><button @click="batch=!batch"><Layers3 :size="15"/>{{batch?'切换单条':'批量粘贴'}}</button><span class="spacer"></span><span>{{batch?'每行一个链接，Ctrl / ⌘ + Enter 解析':'支持短链接、多 P 和系列'}}</span></div>
+   </div>
+   <div v-if="error||warnings.length" class="note"><TriangleAlert/>{{error||warnings.join('　')}}<button v-if="(error+warnings.join()).includes('登录')" @click="auth=true">登录</button></div>
+   <div v-if="opts" class="options row">
+    <span>格式</span><div class="seg"><button v-for="f in (['mp3','m4a'] as const)" :key="f" :class="{on:opts.format===f}" @click="prefs({format:f})">{{f.toUpperCase()}}</button></div>
+    <span>码率</span><el-select :model-value="opts.rate" style="width:112px" @change="v=>prefs({rate:v})"><el-option v-for="r in [128,192,320]" :key="r" :label="r+' kbps'" :value="r"/></el-select>
+    <span class="spacer"></span><button :title="opts.dir" @click="choose"><FolderOpen :size="16"/><span class="path">{{opts.dir.split(/[\\/]/).pop()}}</span></button><button title="更多设置" @click="more=!more"><Settings2 :size="17"/></button>
+   </div>
+   <div v-if="more&&opts" class="row extra"><el-checkbox :model-value="opts.cover" @change="v=>prefs({cover:!!v})">写入封面</el-checkbox><el-checkbox :model-value="opts.number" @change="v=>prefs({number:!!v})">自动编号</el-checkbox><el-checkbox :model-value="opts.skip" @change="v=>prefs({skip:!!v})">跳过已下载</el-checkbox></div>
+   <template v-if="cat&&current">
+    <div class="row title"><h2>{{ current.album|| (cat.rows.length===1?'解析结果':'批量解析结果') }}</h2><small>{{cat.rows.length}} 项</small><span class="spacer"></span><button v-if="current.related" class="link" @click="parse(current.related)">查看所属合集<ChevronRight :size="14"/></button></div>
+    <div v-if="cat.rows.length>1" class="row toolbar">
+     <button @click="pick('all')">全选</button><button @click="pick('invert')">反选</button><button @click="pick('new')">仅未下载</button><span class="spacer"></span>
+     <input v-model="range" placeholder="如 1-5,8" @keydown.enter="pick('range')"/><button @click="pick('range')">选取范围</button>
+    </div>
+    <div class="list">
+     <label v-for="(r,i) in cat.rows" :key="r.item.bv+':'+r.item.part" class="row track" :class="{dim:r.busy}">
+      <el-checkbox v-model="checks[i]" :disabled="r.busy" :aria-label="r.item.title"/>
+      <small class="idx">{{String(i+1).padStart(2,'0')}}</small>
+      <div class="cover"><Music2/><img v-if="r.item.cover" :src="r.item.cover" loading="lazy" referrerpolicy="no-referrer" @error="e=>(e.target as HTMLImageElement).style.display='none'"></div>
+      <div class="meta"><b :title="r.item.title">{{r.item.title}}</b><small>{{r.item.artist||r.item.bv}}<span v-if="r.item.album"> · {{r.item.album}}</span></small></div>
+      <span v-if="r.busy||r.done" class="ok">{{r.busy?'队列中':'已下载'}}</span>
+      <button v-if="cat.rows.length>1" title="单独解析此视频，查看全部分 P" @click.prevent="parse(r.item.bv)"><SquareArrowOutUpRight :size="14"/></button><small>{{duration(r.item.duration)}}</small>
+     </label>
+    </div>
+    <div class="bottom row"><b>已选 {{indices.length}} 项</b><small>{{estimate}}</small><span class="spacer"></span><button class="primary" :disabled="adding||!indices.length" @click="add"><Download :size="16"/>开始下载</button></div>
+   </template>
+   <template v-else>
+    <div class="row title"><h2>最近任务</h2><span class="spacer"></span><button @click="change('queue')">下载队列<ChevronRight :size="15"/></button></div>
+    <div v-if="!state?.jobs.length" class="empty"><div class="glyph"><Headphones :size="26"/></div><b>{{busy?'正在获取视频信息…':'还没有下载任务'}}</b><p>{{busy?'大型合集会分页加载，请稍候。':'解析后可选择分集、音质和保存位置。'}}</p></div>
+    <button v-for="j in state?.jobs.slice(0,4)" :key="j.id" class="row track" @click="change(j.status==='done'?'history':'queue')"><FileAudio2/><div class="meta"><b>{{j.track.title}}</b><small>{{j.options.format.toUpperCase()}} · {{j.options.rate}} kbps</small></div><small>{{j.label}}</small><ChevronRight :size="15"/></button>
+   </template>
+  </section>
+  <section v-else-if="page==='settings'&&opts" class="view settings">
+    <h2>文件保存</h2>
+    <div class="row"><div class="meta"><b>保存目录</b><small :title="opts.dir">{{opts.dir}}</small></div><button class="outline" @click="choose">更改</button></div>
+    <div class="row"><div class="meta"><b>写入封面</b><small>封面不可用时仍保留音频。</small></div><el-switch :model-value="opts.cover" @change="v=>prefs({cover:!!v})"/></div>
+    <div class="row"><div class="meta"><b>自动编号</b><small>为合集和多 P 视频的文件名添加序号。</small></div><el-switch :model-value="opts.number" @change="v=>prefs({number:!!v})"/></div>
+    <div class="row"><div class="meta"><b>跳过已下载</b><small>按目录、曲目、格式和码率识别已导出的文件。</small></div><el-switch :model-value="opts.skip" @change="v=>prefs({skip:!!v})"/></div>
+    <h2>任务</h2>
+    <div class="row"><div class="meta"><b>同时下载</b><small>网络不稳定时建议改为 1 个任务。</small></div><el-select :model-value="opts.concurrency" style="width:108px" @change="v=>prefs({concurrency:v})"><el-option v-for="r in [1,2]" :key="r" :label="r+' 个任务'" :value="r"/></el-select></div>
+    <div class="row"><div class="meta"><b>BiliAudio 1.1 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
+  </section>
+  <section v-else class="view">
+   <div class="row actions">
+    <el-input v-model="search" clearable placeholder="搜索标题、合集或 UP 主" style="width:236px"><template #prefix><Search :size="15"/></template></el-input>
+    <span class="spacer"></span>
+    <template v-if="page==='queue'"><button v-if="state?.failed" @click="action('retry')">重试失败项</button><button @click="action('pause')"><Pause/>全部暂停</button><button class="outline" @click="action('resume')"><Play/>全部继续</button></template>
+    <button v-else @click="action('clear')"><Trash2/>清空历史</button>
+   </div>
+   <div v-if="!jobs.length" class="empty"><div class="glyph"><FileAudio2 :size="25"/></div><b>{{search?'没有匹配的任务':page==='queue'?'队列里没有任务':'还没有下载记录'}}</b><button v-if="!search" class="link" @click="change('new')">去提取音频<ArrowRight :size="15"/></button></div>
+   <div v-for="j in jobs" :key="j.id" class="row track job">
+    <div class="cover"><FileAudio2/><img v-if="j.track.cover" :src="j.track.cover" referrerpolicy="no-referrer" loading="lazy" @error="e=>(e.target as HTMLImageElement).style.display='none'"></div>
+    <div class="meta"><b :title="j.file||j.track.title">{{j.track.title}}</b>
+     <small>{{j.options.format.toUpperCase()}} · {{j.options.rate}} kbps · {{j.track.artist||j.track.bv}} · {{new Date(j.created*1000).toLocaleDateString()}}</small>
+     <p v-if="j.message" class="reason">{{j.message}}</p>
+     <div v-if="j.status==='running'" class="bar"><i :style="{width:j.progress+'%'}"/></div>
+    </div>
+    <small :class="{ok:j.status==='done',bad:j.status==='failed'}">{{j.label}} {{j.status==='running'?Math.round(j.progress)+'%':''}}</small>
+    <div class="row buttons">
+     <template v-if="j.status==='done'"><button title="播放" @click="show(j,true)"><Play/></button><button title="打开所在文件夹" @click="show(j)"><FolderOpen/></button></template>
+     <button v-else-if="j.status==='auth'" @click="auth=true">登录</button>
+     <button v-else-if="j.status==='paused'" title="继续" @click="action('resume',j.id)"><Play/></button>
+     <button v-else-if="['failed','missing'].includes(j.status)" title="重试" @click="action('retry',j.id)"><RotateCw/></button>
+     <button v-else title="暂停" :disabled="j.status==='stopping'" @click="action('pause',j.id)"><Pause/></button>
+     <button title="移除" :disabled="['running','stopping'].includes(j.status)" @click="action('remove',j.id)"><X/></button>
+    </div>
+   </div>
+  </section>
+ </main>
+ <el-dialog v-model="auth" title="B 站账号" width="426px" align-center>
+   <template v-if="state?.logged">
+    <p>已获取 B 站登录状态。{{state.remember?'登录凭据保存在系统凭据存储。':'应用退出后需要重新登录。'}}</p>
+    <p>登录失效时请先退出再登录。退出会暂停当前下载任务。</p>
+    <button class="outline" @click="logout"><LogOut :size="15"/>退出登录</button>
+   </template>
+   <template v-else>
+    <p>公开内容可以直接解析。需要登录时，在弹出的 B 站官方页面用手机扫码，完成后窗口会自动关闭。</p>
+    <p>应用仅在本机使用 B 站会话。登录不会改变账号的内容访问权限。</p>
+    <el-checkbox v-model="remember" :disabled="waiting">使用系统凭据存储记住登录状态</el-checkbox>
+    <button class="primary wide" @click="login">{{waiting?'回到登录窗口':'打开 B 站登录页'}}<ArrowUpRight :size="16"/></button>
+   </template>
+ </el-dialog>
+</div>
+</template>

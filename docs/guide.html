@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BiliAudio 操作手册</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+body{margin:0;background:#efece8;font:14px/1.65 -apple-system,"PingFang SC",sans-serif;color:#252325;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+section{padding:15mm 16mm;position:relative;max-width:210mm;min-height:297mm;margin:24px auto;background:white;break-after:page}
+section:last-child{break-after:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#716a67}
+header{border-bottom:1px solid #ebe9e3;padding-bottom:13px}
+header strong{color:#232323;font-size:17px;letter-spacing:-.5px}
+header strong:before{content:"";display:inline-block;vertical-align:-1px;width:14px;height:14px;background:#f45332;border-radius:4px;margin-right:7px}
+footer{position:absolute;left:16mm;right:16mm;bottom:11mm;border-top:1px solid #ebe9e3;padding-top:10px}
+h1{font-size:31px;margin:22px 0 4px;letter-spacing:-.7px}
+h2{font-size:18px;margin:22px 0 10px}
+p{margin:7px 0}
+h1+p,.sub,figcaption{color:#655f5a}
+figure{margin:19px 0 15px}img{display:block;width:100%;height:auto;border:1px solid #e4e1dc;border-radius:11px}
+figcaption{font-size:11px;text-align:center;margin:6px}
+ol{counter-reset:n;list-style:none;padding:0;margin:13px 0}
+li{position:relative;counter-increment:n;padding-left:34px;margin:10px 0}
+li:before{content:counter(n);position:absolute;left:0;top:1px;text-align:center;width:22px;height:22px;line-height:22px;border-radius:8px;color:#b6381b;font-weight:700;background:#ffebe2;font-size:12px}
+code{font:13px Menlo,monospace;background:#f5f3ef;border-radius:4px;padding:2px 4px}
+aside{border-left:3px solid #f26742;background:#fff3eb;border-radius:0 8px 8px 0;padding:12px 17px;margin:17px 0 0;color:#663b2e;font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:10px 12px;border-bottom:1px solid #e9e5e0;vertical-align:top;text-align:left}th{background:#f6f4f0}td:first-child{font-weight:600;width:26%}
+@media print{section{margin:0;width:210mm;height:297mm;min-height:0}body{background:white}}
+@media screen and (max-width:680px){section{padding:24px;min-height:0}footer{position:static;margin-top:28px}td:first-child{width:32%}}
+</style>
+</head>
+<body>
+<section>
+<header><strong>BiliAudio</strong>操作手册　/　macOS / Windows　　1.1</header>
+<h1>把第一个视频存成 MP3</h1>
+<p>Mac 打开 DMG，拖到「应用程序」。Windows 双击 EXE 按向导安装。架构选择见第 4 页。</p>
+<figure><img src="images/home.png" alt="主界面包含链接输入框、格式、码率、保存目录和最近任务"></figure>
+<ol>
+<li><b>粘贴链接。</b>在 B 站复制视频地址，用 ⌘V 或 Ctrl+V 粘贴到输入框，按回车或点「解析」。也可以直接填 BV 号。公开内容可先不登录。</li>
+<li><b>选格式与位置。</b>初次使用建议保留 MP3、192 kbps。点右侧文件夹名称可更改保存位置，点左侧「保存目录」可打开所在目录。</li>
+<li><b>开始下载。</b>确认勾选的曲目，点右下角「开始下载」。任务进入「下载队列」，完成后转到「下载历史」。点击播放图标或文件夹图标试听、定位文件。</li>
+</ol>
+<aside>默认保存在系统「音乐」目录下的 BiliAudio 文件夹。独立视频保存在「单曲」中。码率越高，文件通常越大，无法恢复原始音轨中缺失的细节。</aside>
+<footer>BiliAudio 1.1 · 本地版<span>01　/　04</span></footer>
+</section>
+<section>
+<header><strong>BiliAudio</strong>批量提取　/　合集与多 P</header>
+<h1>整套下载，或只选几集</h1>
+<p>优先复制 UP 主空间的合集或系列页链接。粘贴单集时，如有「查看所属合集」，点击即可展开。</p>
+<figure><img src="images/selection.png" alt="六首演示曲目的勾选示例"><figcaption>分集选择示意，图中使用演示数据。实际曲目以本次解析结果为准。</figcaption></figure>
+<ol>
+<li><b>下载整套。</b>核对曲目总数，点「全选」并开始下载。没有合集入口时，请直接粘贴合集网址。多 P 链接带 <code>?p=3</code> 时优先勾选第 3 集。</li>
+<li><b>按范围选取。</b>输入 <code>2-4,6</code> 并点「选取范围」，即可选中第 2、3、4、6 项。点曲目旁的箭头可以单独解析该视频，检查其余分 P。</li>
+<li><b>批量粘贴。</b>点「批量粘贴」，每行一个链接，最多 50 行。按 ⌘ Enter 或 Ctrl Enter 解析。合集中的条目不占输入行数。</li>
+</ol>
+<aside>重新粘贴同一合集，点「仅未下载」即可补新集。请保留历史记录和原文件，并使用相同保存目录、格式和码率。已在队列的任务可直接继续。</aside>
+<footer>BiliAudio 1.1 · 本地版<span>02　/　04</span></footer>
+</section>
+<section>
+<header><strong>BiliAudio</strong>账号与隐私　/　任务管理</header>
+<h1>什么时候需要登录</h1>
+<p>普通公开视频可以先匿名解析。私有收藏夹、稍后再看、部分音质或受限条目可能需要登录。</p>
+<ol>
+<li>点右上角「登录 B 站」并选择「打开 B 站登录页」。只在 B 站官方页面操作，使用哔哩哔哩手机客户端扫码并确认。</li>
+<li>登录成功后窗口自动关闭。等待登录的任务重新排队。若解析列表仍为空，重新点「解析」。请勿发送或粘贴自己的 Cookie。</li>
+<li>默认仅本次会话有效。勾选「使用系统凭据存储记住登录状态」后，应用通过 Mac 钥匙串或 Windows 凭据管理器保存登录信息。凭据失效时，点「已登录 B 站」退出，然后重新登录。</li>
+</ol>
+<aside>退出登录会暂停正在下载的任务，并移除应用保存的登录信息。应用不会替你购买会员、充电或解锁内容。只处理你有权下载和转换的内容。</aside>
+<h2>在下载队列中管理任务</h2>
+<table>
+<tr><th>操作</th><th>结果</th></tr>
+<tr><td>暂停与继续</td><td>点单条任务的暂停或播放图标，也可全部暂停、全部继续。保留未完成文件，源站允许时续传。转码中断后会重新转码。</td></tr>
+<tr><td>退出后恢复</td><td>重新打开应用，进入「下载队列」，点击「全部继续」。退出前建议先暂停，等待状态更新。</td></tr>
+<tr><td>失败重试</td><td>点单项的圆箭头，或点「重试失败项」。单项失败通常不会影响其他曲目，请求受限时整个队列会暂停。</td></tr>
+<tr><td>移除与清空</td><td>暂停后点 × 可删除未完成任务及其临时文件。清空历史保留成品文件，同时清除相应的增量下载依据。</td></tr>
+<tr><td>同名文件</td><td>文件名重复时自动附加数字，不覆盖已有音频。需要重下时，在设置中关闭「跳过已下载」。</td></tr>
+</table>
+<h2>偏好设置</h2>
+<p>支持 1 或 2 个同时下载的任务。可关闭自动编号和写入封面。文件输出选项对新任务生效，原有队列保留加入时的设置。</p>
+<footer>BiliAudio 1.1 · 本地版<span>03　/　04</span></footer>
+</section>
+<section>
+<header><strong>BiliAudio</strong>常见问题　/　版本说明</header>
+<h1>遇到问题时</h1>
+<p>先查看「下载队列」里曲目下方的提示，再按下表处理。</p>
+<table>
+<tr><th>现象</th><th>建议操作</th></tr>
+<tr><td>提示限制请求</td><td>HTTP 412 或 429 不一定和登录有关。请等待一段时间，将并发改为 1，再手动继续。遇到验证提示请前往 B 站官方页面处理。</td></tr>
+<tr><td>无法完整播放</td><td>在 B 站确认该账号能否完整播放。检测到仅试看或时长明显不足时，会停止导出。登录不会增加账号已有的权限。</td></tr>
+<tr><td>列表只显示 BV 号</td><td>备用解析方式可能缺少时长和标题，下载时会尝试补齐。若某条视频包含多 P 而列表未展开，请单独粘贴它的 BV 号解析。</td></tr>
+<tr><td>合集没找到</td><td>复制形如 <code>space.bilibili.com/数字/lists/数字</code> 的完整地址，保留 <code>?type=season</code> 或 <code>?type=series</code>。收藏夹请使用包含 fid 的链接。</td></tr>
+<tr><td>转码或保存失败</td><td>确认磁盘空间、保存位置和写权限。优先使用本机「音乐」目录。更改保存位置后，移除原失败任务并重新添加。</td></tr>
+<tr><td>文件没有封面</td><td>确认开启「写入封面」。若源站没有可用图片或图片转换失败，仍会保存可播放的音频。</td></tr>
+<tr><td>系统安全提示</td><td>Mac 版为临时签名，未经 Apple 公证。Windows 版无商业签名。请核对来源和 SHA-256 校验值，保留系统防护。</td></tr>
+</table>
+<h2>数据与版本</h2>
+<p>历史与配置保存在系统应用数据目录的 <code>app.biliaudio.local</code> 文件夹。登录时，解析与下载组件可能使用仅当前用户可读的临时会话文件，任务正常结束后清理。</p>
+<p>内含 yt-dlp、FFmpeg 和 FFprobe。B 站页面与访问规则会变化，如多个可播放的视频同时解析失败，可更新应用。程序不提供线上代下服务。</p>
+<aside>从 GitHub Releases 选择安装包。macOS 13 及以上在「关于本机」查看，M 系列选 ARM64，Intel 选 x64。Windows 在「系统信息」查看，Intel / AMD 选 x64，Windows 11 骁龙选 ARM64。若缺少 WebView2，Windows 安装时需联网。</aside>
+<footer>BiliAudio 1.1 · 本地版<span>04　/　04</span></footer>
+</section>
+</body></html>

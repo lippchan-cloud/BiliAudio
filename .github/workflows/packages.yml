@@ -1,0 +1,85 @@
+name: Desktop packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: Media tools / ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos-arm64, macos-x64, windows-x64, windows-arm64]
+    runs-on: ${{ matrix.target == 'macos-x64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile FFmpeg from pinned sources
+        run: bash scripts/components.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-${{ matrix.target }}
+          path: .build/components/${{ matrix.target }}/bin/*
+          if-no-files-found: error
+          retention-days: 5
+      - name: Collect corresponding sources
+        if: matrix.target == 'macos-arm64'
+        run: |
+          python3 scripts/sources.py sources
+          mkdir -p delivery
+          tar czf delivery/BiliAudio-component-sources.tar.gz scripts/components.sh scripts/sources.py docs/components.txt -C .build/components/sources ffmpeg-9.1.tar.xz lame-3.100.tar.gz yt-dlp.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'macos-arm64'
+        with:
+          name: component-sources
+          path: delivery/*.tar.gz
+          if-no-files-found: error
+  packages:
+    name: Verify installer / ${{ matrix.target }}
+    needs: tools
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: macos-arm64, runner: macos-15, rust: aarch64-apple-darwin}
+          - {target: macos-x64, runner: macos-15-intel, rust: x86_64-apple-darwin}
+          - {target: windows-x64, runner: windows-2025, rust: x86_64-pc-windows-msvc}
+          - {target: windows-arm64, runner: windows-11-arm, rust: aarch64-pc-windows-msvc}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: media-${{ matrix.target }}
+          path: .build/components/${{ matrix.target }}/bin
+      - name: Install native Rust toolchain
+        run: |
+          rustup toolchain install stable-${{ matrix.rust }} --profile minimal
+          rustup override set stable-${{ matrix.rust }}
+          rustc -vV
+      - run: npm ci --no-audit --no-fund
+      - name: Test, build and inspect native payload
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/package.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.target }}
+          path: |
+            delivery/*.exe
+            delivery/*.dmg
+          if-no-files-found: error

@@ -1,0 +1,24 @@
+BiliAudio 1.1.0 | Desktop components
+https://github.com/lippchan-cloud/BiliAudio
+
+音频处理由独立的 FFmpeg、FFprobe 和 yt-dlp 命令行程序完成。各组件由其相应版权人提供，保留各自的许可。构建与校验信息见 scripts/components.sh 和 scripts/sources.py。
+同版本发布页的 BiliAudio-component-sources.tar.gz 包含 FFmpeg、LAME、yt-dlp 源码和构建参数。
+https://github.com/lippchan-cloud/BiliAudio/releases/tag/v1.1.0
+
+FFmpeg / FFprobe 9.1
+https://ffmpeg.org/  https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+FFmpeg is a trademark of Fabrice Bellard. Built from upstream source with --disable-nonfree --disable-gpl, with the LAME encoder. See FFmpeg-COPYING.txt.
+
+LAME 3.100
+https://lame.sourceforge.io/  https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
+See LAME-COPYING.txt. The build script handles new host triplets during configuration.
+
+yt-dlp 2026.12.12
+https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12
+Official standalone executable. The yt-dlp project is distributed under the Unlicense. Bundled release executables also contain third party components, including GPL-licensed components. See the original release and its licensing information.
+https://github.com/yt-dlp/yt-dlp#licensing
+
+Tauri https://github.com/tauri-apps/tauri
+Vue https://github.com/vuejs/core
+Element Plus https://github.com/element-plus/element-plus
+Lucide https://github.com/lucide-icons/lucide
