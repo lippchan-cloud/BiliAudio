@@ -41,7 +41,7 @@ tar xzf "$src/zlib-1.4.tar.gz"
 (
   cd zlib-1.4
   mkdir -p "$prefix/include" "$prefix/lib"
-  "$CC" -O2 -DHAVE_UNISTD_H -DZLIB_BUILD -c ./*.c
+  "$CC" -O2 -I. -DHAVE_UNISTD_H -DZLIB_BUILD -c ./*.c
   "${AR:-ar}" rcs "$prefix/lib/libz.a" ./*.o
   cp zconf.h zlib.h "$prefix/include/"
   cp LICENSE "$out/zlib-LICENSE.txt"
