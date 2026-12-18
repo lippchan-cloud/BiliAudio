@@ -399,8 +399,9 @@ mod tests {
         for fmt in ["mp3", "m4a"] {
             job.options.format = fmt.into();
             prepare(&job).unwrap();
-            for i in 0..2 {
-                let f = transcode(&bin, dir, &src, &job, Some(&img), &|_| {})
+            let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.png");
+            for (i, cover) in [&img, &png].into_iter().enumerate() {
+                let f = transcode(&bin, dir, &src, &job, Some(cover), &|_| {})
                     .await
                     .unwrap();
                 let dst = publish(&job, &f).unwrap();

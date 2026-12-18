@@ -36,7 +36,7 @@ jobs:
         run: |
           python3 scripts/sources.py sources
           mkdir -p delivery
-          tar czf delivery/BiliAudio-component-sources.tar.gz scripts/components.sh scripts/sources.py docs/components.txt -C .build/components/sources ffmpeg-9.1.tar.xz lame-3.100.tar.gz yt-dlp.tar.gz
+          tar czf delivery/BiliAudio-component-sources.tar.gz scripts/components.sh scripts/sources.py docs/components.txt -C .build/components/sources ffmpeg-9.1.tar.xz lame-3.100.tar.gz zlib-1.4.tar.gz yt-dlp.tar.gz
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'macos-arm64'
         with:

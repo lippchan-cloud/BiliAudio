@@ -59,7 +59,9 @@ def windows(stem):
             if uninstall.is_file():run(uninstall,"/S",timeout=120)
 def mac(stem):
     with tempfile.TemporaryDirectory() as d:
-        stage=Path(d)/"stage"; stage.mkdir()
+        # macOS TMPDIR often starts with the /var symlink. Tauri refuses to
+        # locate resources if the executable is launched through a symlink.
+        stage=Path(d).resolve(strict=True)/"stage"; stage.mkdir()
         app=stage/"BiliAudio.app"
         run("ditto",CARGO/"target/release/bundle/macos/BiliAudio.app",app)
         tools=app/"Contents/Resources/bin"
@@ -83,7 +85,7 @@ def build():
         target=BIN/(tool+EXE)
         shutil.copy2(tools/target.name,target)
         if not WIN:target.chmod(0o755)
-    for notice in ("FFmpeg-COPYING.txt","LAME-COPYING.txt"):
+    for notice in ("FFmpeg-COPYING.txt","LAME-COPYING.txt","zlib-LICENSE.txt"):
         shutil.copy2(tools/notice,BIN/notice)
     shutil.copy2(ROOT/"docs/components.txt",BIN/"NOTICE.txt")
     run(sys.executable,"scripts/guide.py","--html-only")

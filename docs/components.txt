@@ -2,7 +2,7 @@ BiliAudio 1.1.0 | Desktop components
 https://github.com/lippchan-cloud/BiliAudio
 
 音频处理由独立的 FFmpeg、FFprobe 和 yt-dlp 命令行程序完成。各组件由其相应版权人提供，保留各自的许可。构建与校验信息见 scripts/components.sh 和 scripts/sources.py。
-同版本发布页的 BiliAudio-component-sources.tar.gz 包含 FFmpeg、LAME、yt-dlp 源码和构建参数。
+同版本发布页的 BiliAudio-component-sources.tar.gz 包含 FFmpeg、LAME、zlib、yt-dlp 源码和构建参数。
 https://github.com/lippchan-cloud/BiliAudio/releases/tag/v1.1.0
 
 FFmpeg / FFprobe 9.1
@@ -12,6 +12,10 @@ FFmpeg is a trademark of Fabrice Bellard. Built from upstream source with --disa
 LAME 3.100
 https://lame.sourceforge.io/  https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz
 See LAME-COPYING.txt. The build script handles new host triplets during configuration.
+
+zlib 1.4
+https://github.com/madler/zlib/releases/tag/v1.4
+Used for PNG decoding. See zlib-LICENSE.txt.
 
 yt-dlp 2026.12.12
 https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12

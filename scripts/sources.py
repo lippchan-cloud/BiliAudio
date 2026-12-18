@@ -6,6 +6,7 @@ CACHE=ROOT/'.build/components/sources'
 YT='https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/'
 LLVM='llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz'
 DEPS={
+ 'zlib-1.4.tar.gz':('https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz','02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584'),
  'ffmpeg-9.1.tar.xz':('https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz','1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'),
  'lame-3.100.tar.gz':('https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz','ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e'),
  LLVM:('https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/'+LLVM,'7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be'),
@@ -28,7 +29,7 @@ def fetch(name):
     return out
 if __name__=='__main__':
     target=sys.argv[1]
-    for archive in ('ffmpeg-9.1.tar.xz','lame-3.100.tar.gz'):fetch(archive)
+    for archive in ('ffmpeg-9.1.tar.xz','lame-3.100.tar.gz','zlib-1.4.tar.gz'):fetch(archive)
     if target.startswith('windows-'):fetch(LLVM)
     if target=='sources':fetch('yt-dlp.tar.gz')
     else:

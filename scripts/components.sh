@@ -36,6 +36,16 @@ case "$target" in
   *) exit 2;;
 esac
 cd "$build"
+# The PNG decoder requires zlib. Keep it static for the Windows cross-build too.
+tar xzf "$src/zlib-1.4.tar.gz"
+(
+  cd zlib-1.4
+  mkdir -p "$prefix/include" "$prefix/lib"
+  "$CC" -O2 -DHAVE_UNISTD_H -DZLIB_BUILD -c ./*.c
+  "${AR:-ar}" rcs "$prefix/lib/libz.a" ./*.o
+  cp zconf.h zlib.h "$prefix/include/"
+  cp LICENSE "$out/zlib-LICENSE.txt"
+)
 tar xzf "$src/lame-3.100.tar.gz"
 tar xJf "$src/ffmpeg-9.1.tar.xz"
 cd lame-3.100
@@ -57,7 +67,7 @@ cp COPYING "$out/LAME-COPYING.txt"
 cd ../ffmpeg-9.1
 ./configure $extra --prefix="$prefix" --disable-doc --disable-debug --disable-network --disable-autodetect --disable-x86asm --disable-everything \
   --enable-ffmpeg --enable-ffprobe --enable-static --disable-shared \
-  --enable-libmp3lame --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" \
+  --enable-zlib --enable-libmp3lame --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" \
   --enable-protocol=file,pipe,fd --enable-indev=lavfi \
   --enable-filter=aresample,anull,aformat,format,scale,copy,null,sine,color,atrim,trim,asetpts,setpts,apad,volume \
   --enable-demuxer=mov,aac,flac,mp3,matroska,ogg,wav,flv,mpegts,image2,image_jpeg_pipe,image_png_pipe,image_webp_pipe \
@@ -66,6 +76,7 @@ cd ../ffmpeg-9.1
   --enable-encoder=libmp3lame,aac,mjpeg,pcm_s16le,wrapped_avframe \
   --enable-parser=aac,aac_latm,ac3,flac,mpegaudio,opus,vorbis,mjpeg,png,webp,h264,hevc \
   --enable-bsf=aac_adtstoasc,extract_extradata --disable-nonfree --disable-gpl
+grep -q "^#define CONFIG_PNG_DECODER 1" config_components.h
 make -j4
 cp COPYING.LGPLv2.1 "$out/FFmpeg-COPYING.txt"
 for name in ffmpeg ffprobe; do cp "$name$suffix" "$out/"; done
