@@ -39,7 +39,7 @@
 
 [构建流程](.github/workflows/packages.yml) 使用匹配架构的 macOS 和 Windows 运行器，发布前分别确认二进制架构、执行本地转码测试并验证安装包。前端使用 Node 22。桌面应用使用稳定版 Rust 和 Tauri 2。依赖版本见 package-lock.json 与 src-tauri/Cargo.lock。
 
-- 在原生 Mac 上用 bash scripts/components.sh macos-arm64 或 macos-x64 构建工具。Windows 工具由 macOS 主机通过 LLVM-MinGW 交叉编译，参数改为 windows-x64 或 windows-arm64，然后将生成的 .build/components/目标/bin 复制至相同架构的 Windows 构建机的对应目录。
+- 在原生 Mac 上用 bash scripts/components.sh macos-arm64 或 macos-x64 构建工具。Windows 工具由 Linux x64 主机通过 LLVM-MinGW 交叉编译，参数改为 windows-x64 或 windows-arm64，然后将生成的 .build/components/目标/bin 复制至相同架构的 Windows 构建机的对应目录。
 - 在对应主机安装 Tauri 系统依赖，运行 npm ci 和 python scripts/package.py。macOS 上可用 python3。结果写入 delivery 目录。Windows 构建脚本会在临时目录测试安装和卸载，请在干净的构建机执行。
 - 在 src-tauri 目录中运行 cargo test --release --locked --features custom-protocol 执行本地测试。测试需要先准备好工具、内嵌手册和前端静态文件。联网验证命令为 cargo test --release --features custom-protocol public_preview -- --ignored --nocapture，仅请求公开元数据。
 - scripts/guide.py 使用 Playwright 与 Chrome 从 docs/guide.html 生成 PDF。应用使用内嵌的离线 HTML 手册。

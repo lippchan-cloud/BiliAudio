@@ -4,11 +4,11 @@ import hashlib,sys,subprocess,shutil,os
 ROOT=Path(__file__).resolve().parents[1]
 CACHE=ROOT/'.build/components/sources'
 YT='https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/'
-LLVM='llvm-mingw-20261215-ucrt-macos-universal.tar.xz'
+LLVM='llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz'
 DEPS={
  'ffmpeg-9.1.tar.xz':('https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz','1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'),
  'lame-3.100.tar.gz':('https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz','ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e'),
- LLVM:('https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/'+LLVM,'b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c'),
+ LLVM:('https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/'+LLVM,'7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be'),
  'yt-dlp.tar.gz':(YT+'yt-dlp.tar.gz','8376e3b29d340851a8e17fe1d061dc78c9e9ff137f0e3bc21581105039acec25'),
  'yt-dlp_macos':(YT+'yt-dlp_macos','1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619'),
  'yt-dlp.exe':(YT+'yt-dlp.exe','4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6'),

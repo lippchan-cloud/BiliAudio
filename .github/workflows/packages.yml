@@ -1,6 +1,11 @@
 name: Desktop packages
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish installers after all tests pass
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 permissions:
@@ -12,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [macos-arm64, macos-x64, windows-x64, windows-arm64]
-    runs-on: ${{ matrix.target == 'macos-x64' && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ startsWith(matrix.target, 'windows-') && 'ubuntu-24.04' || matrix.target == 'macos-x64' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -83,3 +88,40 @@ jobs:
             delivery/*.exe
             delivery/*.dmg
           if-no-files-found: error
+  release:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: output/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: component-sources
+          path: output/release
+      - name: Verify the complete set and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          cp docs/BiliAudio-Guide-zh-CN.pdf output/release/
+          cd output/release
+          for arch in arm64 x64; do
+            test -s "BiliAudio-$version-macos-$arch.dmg"
+            test -s "BiliAudio-$version-windows-$arch-setup.exe"
+          done
+          tar tzf BiliAudio-component-sources.tar.gz
+          sha256sum *.dmg *.exe *.pdf *.tar.gz >SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "BiliAudio $version · macOS 与 Windows" \
+            --notes-file ../../docs/release.md ./*

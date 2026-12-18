@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build native macOS tools or cross-compile Windows tools on an Apple silicon runner.
+# Build native macOS tools or cross-compile Windows tools on Linux x64.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target=$1
@@ -19,17 +19,17 @@ case "$target" in
     export MACOSX_DEPLOYMENT_TARGET=13.0
     arch=$(uname -m)
     if [[ "$target" = macos-arm64 ]]; then test "$arch" = arm64; else test "$arch" = x86_64; fi
-    lipo -verify_arch "$arch" "$out/yt-dlp"
+    lipo "$out/yt-dlp" -verify_arch "$arch"
     export CC=clang
     ;;
   windows-arm64|windows-x64)
     mkdir -p "$build/llvm"
-    tar xJf "$src/llvm-mingw-20261215-ucrt-macos-universal.tar.xz" --strip-components=1 -C "$build/llvm"
+    tar xJf "$src/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz" --strip-components=1 -C "$build/llvm"
     export PATH="$build/llvm/bin:$PATH"
     arch=x86_64; if [[ "$target" = windows-arm64 ]]; then arch=aarch64; fi
     cross="$arch-w64-mingw32"
     export CC="$cross-clang" AR=llvm-ar RANLIB=llvm-ranlib NM=llvm-nm STRIP=llvm-strip
-    host="--host=$cross --build=$(uname -m)-apple-darwin"
+    host="--host=$cross --build=x86_64-pc-linux-gnu"
     extra="--target-os=mingw32 --arch=$arch --enable-cross-compile --cross-prefix=$cross- --cc=$CC --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip"
     suffix=.exe
     ;;

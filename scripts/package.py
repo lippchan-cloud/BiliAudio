@@ -24,7 +24,7 @@ def check(f):
             assert struct.unpack("<H",s.read(2))[0]=={"arm64":0xAA64,"x64":0x8664}[ARCH],f
         print("PE",ARCH,f,flush=True)
     else:
-        run("lipo","-verify_arch","arm64" if ARCH=="arm64" else "x86_64",f)
+        run("lipo",f,"-verify_arch","arm64" if ARCH=="arm64" else "x86_64")
         run("codesign","--verify","--strict",f)
 def check_tools(d):
     for name in ("yt-dlp","ffmpeg","ffprobe"):
