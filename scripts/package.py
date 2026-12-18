@@ -43,6 +43,20 @@ def native_app(exe):
     finally:
         if proc.poll() is None:proc.terminate()
         proc.wait(timeout=15)
+def uninstall_windows(install):
+    # NSIS may return from its launcher while a temporary copy is still
+    # removing files. Wait for the installed payload before deleting the test dir.
+    uninstall=install/"uninstall.exe"
+    if not uninstall.is_file():raise RuntimeError("Uninstaller missing")
+    run(uninstall,"/S",timeout=120)
+    files=[uninstall,install/"biliaudio.exe"]
+    files.extend(install/"bin"/(tool+".exe") for tool in ("ffmpeg","ffprobe","yt-dlp"))
+    deadline=time.monotonic()+90
+    while any(f.exists() for f in files):
+        if time.monotonic()>=deadline:
+            raise RuntimeError(f"Uninstall incomplete: {[f.name for f in files if f.exists()]}")
+        time.sleep(0.25)
+    print("Uninstall OK",install,flush=True)
 def windows(stem):
     files=list((CARGO/"target/release/bundle/nsis").glob("*-setup.exe"))
     if len(files)!=1:raise RuntimeError(f"Unexpected installers: {files}")
@@ -55,8 +69,7 @@ def windows(stem):
             check_tools(install/"bin")
             native_app(install/"biliaudio.exe")
         finally:
-            uninstall=install/"uninstall.exe"
-            if uninstall.is_file():run(uninstall,"/S",timeout=120)
+            uninstall_windows(install)
 def mac(stem):
     with tempfile.TemporaryDirectory() as d:
         # macOS TMPDIR often starts with the /var symlink. Tauri refuses to
