@@ -174,6 +174,8 @@ impl State {
             })
             .collect();
         json!({"jobs":jobs,"options":self.opts,"logged":!self.cookie.is_empty(),"remember":self.remember,
+            "canPause": self.jobs.iter().any(|j| matches!(j.status.as_str(),"queued"|"running")),
+            "canResume": self.jobs.iter().any(|j| matches!(j.status.as_str(),"paused"|"auth")),
             "active":self.jobs.iter().filter(|j|matches!(j.status.as_str(),"queued"|"running"|"stopping")).count(),
             "failed":self.jobs.iter().filter(|j|j.status=="failed").count(),"notice":self.notice})
     }
@@ -217,6 +219,20 @@ impl State {
         let count = added.len();
         self.jobs.extend(added);
         Ok(count)
+    }
+    // Compare the confirmed set while holding the same lock as the delete.
+    // A download may have completed while the confirmation dialog was open.
+    pub fn clear_history(&mut self, ids: &[String]) -> Res<()> {
+        let current: HashSet<_> = self
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.status.as_str(), "done" | "missing"))
+            .map(|j| &j.id)
+            .collect();
+        if ids.is_empty() || current.len() != ids.len() || current != ids.iter().collect() {
+            return Err("下载历史已变化，请核对后重新确认".into());
+        }
+        self.action("", "clear")
     }
     pub fn action(&mut self, id: &str, action: &str) -> Res<()> {
         if action == "remove" || action == "clear" {
@@ -262,6 +278,7 @@ impl State {
                         j.status = "paused".into()
                     }
                 }
+                ("retry", "missing") if id.is_empty() => continue,
                 ("resume", "paused" | "auth") | ("retry", "failed" | "missing") => {
                     j.status = "queued".into();
                     j.message.clear();
@@ -373,6 +390,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("db");
         let mut q = State::init(Connection::open(&db).unwrap(), dir.path().into()).unwrap();
+        assert_eq!(q.snapshot()["canPause"], false);
+        assert_eq!(q.snapshot()["canResume"], false);
         q.catalog_id = "v".into();
         q.tracks = vec![
             Track {
@@ -388,6 +407,7 @@ mod tests {
         ];
         assert_eq!(q.add("v", &[0, 1]).unwrap(), 2);
         assert_eq!(q.add("v", &[0, 1]).unwrap(), 0);
+        assert_eq!(q.snapshot()["canPause"], true);
         let (a, _r) = q.take().unwrap();
         let f = dir.path().join("a.mp3");
         std::fs::write(&f, [1]).unwrap();
@@ -401,7 +421,13 @@ mod tests {
         let (j, _) = q.take().unwrap();
         q.finish(&j.id, Some(Err(LIMIT.into())));
         assert_eq!(q.jobs[1].status, "paused");
-        q.action("", "clear").unwrap();
+        assert!(q.clear_history(&[]).is_err());
+        assert!(q.clear_history(std::slice::from_ref(&j.id)).is_err());
+        assert_eq!(q.jobs.len(), 2);
+        assert_eq!(q.snapshot()["canPause"], false);
+        assert_eq!(q.snapshot()["canResume"], true);
+        q.clear_history(&[a.id]).unwrap();
+        assert_eq!(q.jobs.len(), 1);
         assert!(f.exists());
     }
 }

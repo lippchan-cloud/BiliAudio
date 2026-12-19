@@ -30,15 +30,32 @@ struct Envelope {
 enum Request {
     State,
     Catalog,
-    Parse { text: String },
-    Prefs { options: Options },
+    Parse {
+        text: String,
+    },
+    Prefs {
+        options: Options,
+    },
     Choose,
-    Add { id: String, indices: Vec<usize> },
-    Action { id: String, action: String },
+    Add {
+        id: String,
+        indices: Vec<usize>,
+    },
+    Action {
+        id: String,
+        action: String,
+        #[serde(default, rename = "historyIds")]
+        history_ids: Option<Vec<String>>,
+    },
     Folder,
-    Show { id: String, play: bool },
+    Show {
+        id: String,
+        play: bool,
+    },
     Login,
-    Check { remember: bool },
+    Check {
+        remember: bool,
+    },
     Logout,
     Clipboard,
     Help,
@@ -79,6 +96,8 @@ async fn dispatch(app: AppHandle, core: Arc<Core>, request: Request) -> Res<Valu
                     return Err("正在解析，请稍候".into());
                 }
                 q.busy = true;
+                q.catalog_id.clear();
+                q.tracks.clear();
             }
             let cookie = core.cookie();
             let mut result = vec![];
@@ -140,8 +159,17 @@ async fn dispatch(app: AppHandle, core: Arc<Core>, request: Request) -> Res<Valu
             Ok(q.selection())
         }
         Request::Add { id, indices } => Ok(json!(lock().add(&id, &indices)?)),
-        Request::Action { id, action } => {
-            lock().action(&id, &action)?;
+        Request::Action {
+            id,
+            action,
+            history_ids,
+        } => {
+            let mut q = lock();
+            if action == "clear" {
+                q.clear_history(history_ids.as_deref().unwrap_or_default())?;
+            } else {
+                q.action(&id, &action)?;
+            }
             Ok(Value::Null)
         }
         Request::Folder => {

@@ -1,35 +1,122 @@
-from playwright.sync_api import sync_playwright
+"""Run against a local Vite server on port 4189. IPC is isolated from user data."""
+from playwright.sync_api import expect, sync_playwright
+
 with sync_playwright() as pw:
- b=pw.chromium.launch(channel="chrome",headless=True)
- p=b.new_page(viewport={'width':1100,'height':760})
- p.on("pageerror",lambda e:print("ERROR",e))
- p.add_init_script("""window.__TAURI_INTERNALS__={invoke:async(_,v)=>{
- const {op,...args}=v.envelope.request;
- const options=window.opt??={dir:'/Music/BiliAudio',format:'mp3',rate:192,concurrency:2,cover:true,skip:true,number:true}
- const data={options,jobs:[],logged:false,notice:'',active:0,failed:0};
- const rows=['秋日序曲','海边散步','雨后的森林','在山谷里','落日与晚风','夜航'].map((title,i)=>({item:{title,artist:'演示音频',album:'自然声音集',bv:'BV'+i,part:i+1,cover:'',duration:210+i*7},checked:true,busy:false,done:false}))
- const cat={id:'mock',options,rows}
- if(op==='prefs')cat.options=window.opt=args.options
- if(op==='add')window.selection=args.indices
- return {code:200,data:op==='state'?data:op==='add'?args.indices.length:cat}
-}}""")
- p.goto('http://127.0.0.1:4189')
- p.wait_for_selector('.hero',timeout=5500)
- p.wait_for_timeout(320)
- p.screenshot(path='.build/home.png')
- p.locator('.input input').fill('BV1iy411i7ab')
- p.locator('.input .primary').click()
- p.wait_for_selector('.track')
- p.screenshot(path='.build/selection.png')
- p.locator('.toolbar input').fill('2-4,6')
- p.locator('.toolbar input').press('Enter')
- p.locator('.bottom .primary').click()
- p.wait_for_timeout(200)
- assert p.evaluate('window.selection')==[1,2,3,5]
- p.set_viewport_size({'width':890,'height':635})
- p.get_by_text("偏好设置",exact=True).first.click()
- assert p.locator('.settings').is_visible()
- p.locator('.account').click()
- p.get_by_text('打开 B 站登录页').wait_for(state="visible")
- print('UI ok')
- b.close()
+    b = pw.chromium.launch(channel="chrome", headless=True)
+    p = b.new_page(viewport={'width': 1100, 'height': 760})
+    errors = []
+    p.on("pageerror", errors.append)
+    p.set_default_timeout(6000)
+    p.add_init_script("""window.__TAURI_INTERNALS__={invoke:async(_,v)=>{
+      const {op,...args}=v.envelope.request;
+      const options=window.opt??={dir:'/Music/BiliAudio',format:'mp3',rate:192,concurrency:2,cover:true,skip:true,number:true}
+      const rows=['秋日序曲','海边散步','雨后的森林','在山谷里','落日与晚风','夜航'].map((title,i)=>({
+        item:{title,artist:'演示音频',album:'自然声音集',bv:'BV'+i,part:i+1,cover:'',duration:210+i*7},
+        checked:true,busy:false,done:false}))
+      const jobs=(window.statuses||[]).map((status,i)=>({
+        status,track:rows[i].item,id:'job'+i,options,created:1,label:status}))
+      const data={options,jobs,logged:false,notice:'',active:0,
+        failed:jobs.filter(j=>j.status==='failed').length,
+        canPause:jobs.some(j=>j.status==='running'),canResume:jobs.some(j=>j.status==='paused')}
+      if(op==='parse'&&window.hold)await new Promise(resolve=>{
+        window.releaseParse=()=>{window.hold=false;resolve()}
+      })
+      if(op==='parse'&&args.text==='invalid')return {code:400,msg:'链接无效'}
+      const cat={id:'mock',options,rows}
+      if(op==='prefs')cat.options=window.opt=args.options
+      if(op==='add')window.selection=args.indices
+      if(op==='action')window.lastAction=args
+      return {code:200,data:op==='state'?data:op==='add'?args.indices.length:cat}
+    }}""")
+    p.goto('http://127.0.0.1:4189')
+    p.wait_for_selector('.options')
+    p.screenshot(path='.build/home.png')
+
+    def button(label):
+        return p.get_by_role("button", name=label, exact=True)
+
+    link = p.locator('.input input')
+    parse = p.locator('.input .primary')
+    start = p.locator('.bottom .primary')
+    link.fill('BV1iy411i7ab')
+    parse.click()
+    expect(p.locator('.list .track')).to_have_count(6)
+    p.screenshot(path='.build/selection.png')
+    link.fill('invalid')
+    expect(start).to_have_count(0)
+    button('M4A').click()
+    expect(p.locator('.seg .on')).to_have_text("M4A")
+    expect(start).to_have_count(0)
+    parse.click()
+    expect(p.locator('.note')).to_contain_text('链接无效')
+    expect(start).to_have_count(0)
+
+    link.fill('BV1iy411i7ab')
+    p.evaluate('window.hold=true')
+    parse.click()
+    p.wait_for_function('!!window.releaseParse')
+    link.fill('BV1Cb42147Kf')
+    p.evaluate('window.releaseParse()')
+    expect(parse).to_be_enabled()
+    expect(start).to_have_count(0)
+    parse.click()
+    expect(start).to_be_enabled()
+    p.locator('button[title="清空"]').click()
+    expect(start).to_have_count(0)
+    link.fill('BV1iy411i7ab')
+    parse.click()
+    expect(start).to_be_enabled()
+    button("批量粘贴").click()
+    expect(start).to_have_count(0)
+    button("切换单条").click()
+    parse.click()
+    p.locator('.toolbar input').fill('2-4,6')
+    p.locator('.toolbar input').press('Enter')
+    start.click()
+    p.wait_for_function('!!window.selection')
+    assert p.evaluate('window.selection') == [1, 2, 3, 5]
+    print("PASS input, delayed response, selection and queue")
+
+    search = p.locator('.actions input')
+    pause, resume, clear = button('全部暂停'), button('全部继续'), button('清空历史')
+    expect(pause).to_be_disabled()
+    expect(resume).to_be_disabled()
+    p.locator('nav').get_by_text('下载历史').click()
+    expect(clear).to_be_disabled()
+    p.evaluate("window.statuses=['done','missing','running','paused','failed']")
+    expect(p.locator('.track.job')).to_have_count(2)
+    for query, count in [('秋日', 1), ('不存在', 0)]:
+        search.fill(query)
+        expect(p.locator('.track.job')).to_have_count(count)
+        expect(clear).to_be_disabled()
+    search.clear()
+    clear.click()
+    cancel = button('取消')
+    expect(cancel).to_be_focused()
+    expect(button('清空 2 条记录')).to_be_visible()
+    p.keyboard.press('Enter')
+    expect(cancel).to_be_hidden()
+    assert p.evaluate("window.lastAction") is None
+    clear.click()
+    expect(cancel).to_be_focused()
+    button('清空 2 条记录').click()
+    expect(cancel).to_be_hidden()
+    assert p.evaluate('window.lastAction') == {'action': 'clear', 'id': '', 'historyIds': ['job0', 'job1']}
+    p.locator('nav').get_by_text('下载队列').click()
+    expect(p.locator('.track.job')).to_have_count(3)
+    for item in [pause, resume, button('重试失败项')]:
+        expect(item).to_be_enabled()
+    search.fill('雨后')
+    expect(p.locator('.track.job')).to_have_count(1)
+    for item in [pause, resume, button('重试失败项')]:
+        expect(item).to_be_disabled()
+    print("PASS empty lists, filtered actions, safe cancellation and scoped confirmation")
+
+    p.set_viewport_size({'width': 890, 'height': 635})
+    button("偏好设置").click()
+    expect(p.locator('.settings')).to_be_visible()
+    p.locator('.account').click()
+    expect(p.get_by_text('打开 B 站登录页')).to_be_visible()
+    assert not errors, errors
+    print('PASS settings and login prompt')
+    b.close()

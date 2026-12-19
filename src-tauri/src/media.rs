@@ -196,6 +196,8 @@ async fn transcode(
     ])
     .arg(source);
     if let Some(img) = picture {
+        // Limit the picture stream in the filter, not with -frames:v 1:
+        // FFmpeg can otherwise finish the entire output after the first image.
         c.args(["-protocol_whitelist", "file,pipe", "-i"])
             .arg(img)
             .args([
@@ -205,8 +207,8 @@ async fn transcode(
                 "1:v:0",
                 "-c:v",
                 "mjpeg",
-                "-frames:v",
-                "1",
+                "-filter:v",
+                "trim=end_frame=1",
                 "-disposition:v:0",
                 "attached_pic",
             ]);
@@ -253,7 +255,14 @@ async fn transcode(
     })?;
     let props = lofty::read_from_path(&out).map_err(|_| "导出音频验证失败")?;
     let seconds = props.properties().duration().as_secs_f64();
-    if seconds == 0. || (t.duration > 10 && seconds + 5.0 < (t.duration as f64) * 0.97) {
+    let expected = t.duration as f64;
+    let incomplete = if t.duration <= 10 {
+        // Video durations can be rounded up to the next whole second.
+        seconds + 1.0 < expected
+    } else {
+        seconds + 5.0 < expected * 0.97
+    };
+    if seconds == 0. || incomplete {
         return Err("音频不完整，可能仅可试看，未导出".into());
     }
     Ok(out)
@@ -365,7 +374,7 @@ mod tests {
         let src = dir.join("tone.m4a");
         let img = dir.join("source.jpg");
         for (spec, path) in [
-            ("sine=frequency=440:duration=2", &src),
+            ("sine=frequency=440:duration=38.34", &src),
             ("color=c=red:s=160x160:d=0.04", &img),
         ] {
             assert!(tool(&bin, "ffmpeg")
@@ -382,7 +391,7 @@ mod tests {
                 title: "测试 / 曲目".into(),
                 artist: "测试作者".into(),
                 index: 1,
-                duration: 2,
+                duration: 39,
                 album: "测试合集".into(),
                 ..Default::default()
             },
@@ -426,6 +435,12 @@ mod tests {
                 );
                 assert_eq!(info["format"]["tags"]["title"], "测试 / 曲目");
                 assert_eq!(info["streams"][1]["disposition"]["attached_pic"], 1);
+                let seconds: f64 = info["streams"][0]["duration"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!((seconds - 38.34).abs() < 0.15, "{fmt} duration: {seconds}");
             }
         }
     }

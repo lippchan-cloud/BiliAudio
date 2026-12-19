@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref,computed,onMounted,onUnmounted} from 'vue'
+import {ref,computed,onMounted,onUnmounted,watch} from 'vue'
 import {ElMessage,ElMessageBox,ElCheckbox,ElDialog,ElSwitch,ElSelect,ElOption,ElInput} from 'element-plus'
 import {AudioLines,Plus,ClipboardPaste,FolderOpen,Headphones,ArrowRight,ArrowUpRight,Download,Play,Pause,History,Settings2,Trash2,RotateCw,CircleHelp,ListMusic,Search,ChevronRight,UserRound,X,Check,FileAudio2,LoaderCircle,TriangleAlert,Link2,Layers3,ChevronDown,Music2,LogOut,SquareArrowOutUpRight} from 'lucide-vue-next'
 import {api,type Snapshot,type Job,type Catalog,type Options} from './api'
@@ -8,6 +8,17 @@ type Page='new'|'queue'|'history'|'settings'
 const nav=[{id:'new',label:'提取音频',icon:Plus},{id:'queue',label:'下载队列',icon:ListMusic},{id:'history',label:'下载历史',icon:History}] as const
 const page=ref<Page>('new'),text=ref(''),search=ref(''),range=ref(''),batch=ref(false),busy=ref(false),adding=ref(false)
 const state=ref<Snapshot>(),opts=ref<Options>(),cat=ref<Catalog>(),checks=ref<boolean[]>([]),more=ref(false),auth=ref(false),waiting=ref(false),remember=ref(false),error=ref(''),warnings=ref<string[]>([])
+// Only a parse for the current edit may install a catalog. Settings and
+// periodic queue updates may refresh that catalog but never bring one back.
+let editVersion=0
+function clearResult(){
+ cat.value=undefined
+ checks.value=[]
+ range.value=''
+ warnings.value=[]
+ error.value=''
+}
+watch([text,batch],()=>{editVersion++;clearResult()},{flush:'sync'})
 const current=computed(()=>cat.value?.rows[0]?.item)
 const indices=computed(()=>checks.value.flatMap((v,i)=>v?[i]:[]))
 const estimate=computed(()=>{
@@ -16,6 +27,8 @@ const estimate=computed(()=>{
  return time>0?'约 '+(time*opts.value.rate/8000).toFixed(1)+' MB':''
 })
 const jobs=computed(()=>(state.value?.jobs||[]).filter(j=>(page.value==='history'?['done','missing'].includes(j.status):!['done','missing'].includes(j.status)) && (j.track.title+j.track.album+j.track.artist).toLowerCase().includes(search.value.toLowerCase())))
+const filtering=computed(()=>search.value.length>0)
+const clearOpen=ref(false),clearIds=ref<string[]>([]),cancelClear=ref<HTMLButtonElement>()
 const pages=computed(()=>page.value==='settings'?'偏好设置':nav.find(v=>v.id===page.value)?.label)
 function change(p:Page){page.value=p;search.value='';range.value=''}
 function duration(n:number){return n?[...(n>=3600?[Math.floor(n/3600)]:[]),Math.floor(n%3600/60),n%60].map(k=>String(k).padStart(2,'0')).join(':'):'—'}
@@ -35,9 +48,9 @@ async function refresh(){
  }catch(e){if(!state.value)error.value=msg(e)}
  finally{fetching=false}
 }
-function sync(c:Catalog,reset:boolean){
+function sync(c:Catalog,reset:boolean,fromParse=false){
  opts.value={...c.options}
- if(!c.id)return
+ if(!c.id||(!fromParse&&c.id!==cat.value?.id))return
  const old=cat.value
  checks.value=c.rows.map((v,i)=>reset||old?.id!==c.id||old.rows[i]?.busy!==v.busy||old.rows[i]?.done!==v.done?v.checked:checks.value[i]&&!v.busy)
  cat.value=c
@@ -53,9 +66,15 @@ async function parse(url?:string){
  if(busy.value)return
  if(url){text.value=url;batch.value=false;change('new')}
  if(!text.value.trim()){error.value='请先粘贴一个链接或 BV 号';return}
- busy.value=true;error.value='';cat.value=undefined;range.value='';warnings.value=[]
- try{const v=await api<Catalog>('parse',{text:text.value});sync(v,true);warnings.value=v.warnings||[]}
- catch(e){error.value=msg(e)}
+ const version=editVersion
+ busy.value=true
+ clearResult()
+ try{
+  const v=await api<Catalog>('parse',{text:text.value})
+  if(version!==editVersion)return
+  sync(v,true,true)
+  warnings.value=v.warnings||[]
+ }catch(e){if(version===editVersion)error.value=msg(e)}
  finally{busy.value=false}
 }
 function pick(mode:string){
@@ -71,7 +90,7 @@ function pick(mode:string){
  checks.value=rows.map((row,i)=>!row.busy&&(mode==='range'?inRange.has(i+1):mode==='all'?true:mode==='invert'?!checks.value[i]:mode==='new'?!row.done:false))
 }
 async function add(){
- if(!cat.value||adding.value||!indices.value.length)return
+ if(!cat.value||busy.value||adding.value||!indices.value.length)return
  adding.value=true
  try{
   const count=await api<number>('add',{id:cat.value.id,indices:indices.value})
@@ -81,10 +100,21 @@ async function add(){
  }catch(e){fail(e)}finally{adding.value=false}
 }
 async function action(action:string,id=''){
- if(['clear','remove'].includes(action)){
-  try{await ElMessageBox.confirm(action==='clear'?'保留音频文件。清空记录后将无法识别这些已下载曲目。':'移除记录和未完成的临时文件，已导出的音频会保留。','确认移除',{confirmButtonText:'移除',cancelButtonText:'取消'})}catch{return}
+ if(action==='remove'){
+  try{await ElMessageBox.confirm('移除记录和未完成的临时文件，已导出的音频会保留。','确认移除',{confirmButtonText:'移除',cancelButtonText:'取消'})}catch{return}
  }
  await safe('action',{id,action});await refresh()
+}
+function askClear(){
+ if(page.value!=='history'||filtering.value||!jobs.value.length)return
+ clearIds.value=jobs.value.map(j=>j.id)
+ clearOpen.value=true
+}
+async function confirmClear(){
+ if(!clearOpen.value||!clearIds.value.length)return
+ clearOpen.value=false
+ await safe('action',{action:'clear',id:'',historyIds:clearIds.value})
+ await refresh()
 }
 function show(j:Job,play=false){safe('show',{id:j.id,play})}
 async function login(){
@@ -115,7 +145,7 @@ onUnmounted(()=>clearInterval(timer))
  </aside>
  <main>
   <header data-tauri-drag-region><strong>{{pages}}</strong><button class="account" @click="auth=true"><UserRound :size="15"/>{{state?.logged?'已登录 B 站':'登录 B 站'}}<ChevronDown :size="13"/></button></header>
-  <div v-if="state?.notice" class="note"><TriangleAlert/>{{state.notice}}<button @click="action('resume')">继续队列</button></div>
+  <div v-if="state?.notice" class="note"><TriangleAlert/>{{state.notice}}<button :disabled="filtering" @click="action('resume')">继续队列</button></div>
   <section v-if="page==='new'" class="view">
    <div class="hero" :class="{compact:cat}">
     <Art v-if="!cat"/>
@@ -124,7 +154,7 @@ onUnmounted(()=>clearInterval(timer))
      <Link2 :size="19"/>
      <textarea v-if="batch" v-model="text" rows="3" placeholder="每行一个视频链接、BV 号或合集地址" @keydown.meta.enter.prevent="parse()" @keydown.ctrl.enter.prevent="parse()"/>
      <input v-else v-model="text" placeholder="粘贴视频链接、BV 号或合集地址" @keydown.enter="parse()" @paste="e=>{const t=e.clipboardData?.getData('text')||'';if(t.trim().includes('\n')){e.preventDefault();batch=true;text=t.trim()}}"/>
-     <button v-if="text" title="清空" @click="text='';cat=undefined;error='';warnings=[]"><X :size="17"/></button>
+     <button v-if="text" title="清空" @click="text=''"><X :size="17"/></button>
      <button class="paste" title="粘贴" @click="paste"><ClipboardPaste :size="17"/></button>
      <button class="primary" :disabled="busy" @click="parse()"><LoaderCircle v-if="busy" class="spin"/>{{busy?'解析中':'解析'}}<ArrowRight v-if="!busy" :size="16"/></button>
     </div>
@@ -169,15 +199,20 @@ onUnmounted(()=>clearInterval(timer))
     <div class="row"><div class="meta"><b>跳过已下载</b><small>按目录、曲目、格式和码率识别已导出的文件。</small></div><el-switch :model-value="opts.skip" @change="v=>prefs({skip:!!v})"/></div>
     <h2>任务</h2>
     <div class="row"><div class="meta"><b>同时下载</b><small>网络不稳定时建议改为 1 个任务。</small></div><el-select :model-value="opts.concurrency" style="width:108px" @change="v=>prefs({concurrency:v})"><el-option v-for="r in [1,2]" :key="r" :label="r+' 个任务'" :value="r"/></el-select></div>
-    <div class="row"><div class="meta"><b>BiliAudio 1.1 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
+    <div class="row"><div class="meta"><b>BiliAudio 1.1.1 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
   </section>
   <section v-else class="view">
    <div class="row actions">
     <el-input v-model="search" clearable placeholder="搜索标题、合集或 UP 主" style="width:236px"><template #prefix><Search :size="15"/></template></el-input>
     <span class="spacer"></span>
-    <template v-if="page==='queue'"><button v-if="state?.failed" @click="action('retry')">重试失败项</button><button @click="action('pause')"><Pause/>全部暂停</button><button class="outline" @click="action('resume')"><Play/>全部继续</button></template>
-    <button v-else @click="action('clear')"><Trash2/>清空历史</button>
+    <template v-if="page==='queue'">
+     <button v-if="state?.failed" :disabled="filtering" @click="action('retry')">重试失败项</button>
+     <button :disabled="filtering||!state?.canPause" @click="action('pause')"><Pause/>全部暂停</button>
+     <button class="outline" :disabled="filtering||!state?.canResume" @click="action('resume')"><Play/>全部继续</button>
+    </template>
+    <button v-else :disabled="filtering||!jobs.length" @click="askClear"><Trash2/>清空历史</button>
    </div>
+   <p class="filter-hint" v-if="filtering">{{page==='history'?'清除搜索后才能清空全部历史。':'清除搜索后才能批量操作队列。'}}</p>
    <div v-if="!jobs.length" class="empty"><div class="glyph"><FileAudio2 :size="25"/></div><b>{{search?'没有匹配的任务':page==='queue'?'队列里没有任务':'还没有下载记录'}}</b><button v-if="!search" class="link" @click="change('new')">去提取音频<ArrowRight :size="15"/></button></div>
    <div v-for="j in jobs" :key="j.id" class="row track job">
     <div class="cover"><FileAudio2/><img v-if="j.track.cover" :src="j.track.cover" referrerpolicy="no-referrer" loading="lazy" @error="e=>(e.target as HTMLImageElement).style.display='none'"></div>
@@ -198,6 +233,15 @@ onUnmounted(()=>clearInterval(timer))
    </div>
   </section>
  </main>
+ <el-dialog v-model="clearOpen" title="清空全部历史" width="426px" align-center @opened="cancelClear?.focus()">
+   <p>将移除全部 {{clearIds.length}} 条下载记录，保留本地音频文件。清空后，应用将无法根据这些记录跳过已下载的曲目。</p>
+   <template #footer>
+    <div class="row clear-actions">
+     <button ref="cancelClear" class="outline" @click="clearOpen=false">取消</button>
+     <button class="primary" @click="confirmClear">清空 {{clearIds.length}} 条记录</button>
+    </div>
+   </template>
+ </el-dialog>
  <el-dialog v-model="auth" title="B 站账号" width="426px" align-center>
    <template v-if="state?.logged">
     <p>已获取 B 站登录状态。{{state.remember?'登录凭据保存在系统凭据存储。':'应用退出后需要重新登录。'}}</p>

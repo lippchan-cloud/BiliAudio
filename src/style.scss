@@ -7,7 +7,7 @@
 body{overflow:hidden;user-select:none}
 button,textarea,input{font:inherit;color:inherit}
 button{background:none;border:none;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:500;color:#585655;white-space:nowrap;transition:.15s;
- &:hover{color:var(--accent)} &:active{transform:scale(.98)} &:disabled{opacity:.45;cursor:default}
+ &:enabled:hover{color:var(--accent)} &:enabled:active{transform:scale(.98)} &:disabled{opacity:.45;cursor:default}
 }
 button:focus-visible{outline:2px solid #ef775e;outline-offset:3px}
 svg{flex-shrink:0}
@@ -35,7 +35,7 @@ header{height:81px;padding:0 38px;display:flex;align-items:center;justify-conten
  strong{font-size:17px;font-weight:610}
 }
 .account,.outline{font-size:13px;border-radius:9px;padding:8px 12px;border:1px solid #e5e2df;background:white;box-shadow:0 1px 2px #00000005;
- &:hover{border-color:#ecad99}
+ &:enabled:hover{border-color:#ecad99}
 }
 .account{border-radius:20px;gap:6px}
 .row{display:flex;align-items:center;gap:12px}
@@ -74,6 +74,8 @@ header{height:81px;padding:0 38px;display:flex;align-items:center;justify-conten
  button{margin-top:5px}
 }
 .glyph{width:58px;height:58px;border-radius:50%;background:#fbf3ec;margin:0 auto 8px;display:grid;place-items:center;color:#e67551}
+.filter-hint{color:var(--sub);margin:0 0 12px}
+.clear-actions{justify-content:flex-end;gap:12px}
 .toolbar,.actions{margin:6px 0 10px;gap:19px;font-size:13px;
  input:not(.el-input__inner){border:1px solid #e4e2df;border-radius:7px;padding:6px 9px;width:110px;outline-color:var(--accent)}
  >button svg{width:15px}
