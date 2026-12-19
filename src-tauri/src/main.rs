@@ -215,6 +215,12 @@ async fn dispatch(app: AppHandle, core: Arc<Core>, request: Request) -> Res<Valu
             Some(s) if s.is_empty() => Ok(json!("waiting")),
             Some(s) => {
                 lock().login(s, remember)?;
+                if let Some(win) = app.get_webview_window("passport") {
+                    let _ = win.close();
+                }
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.set_focus();
+                }
                 Ok(json!("ok"))
             }
         },

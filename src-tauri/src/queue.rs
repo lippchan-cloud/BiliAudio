@@ -386,6 +386,34 @@ impl Core {
 mod tests {
     use super::*;
     #[test]
+    fn login_resumes_only_tasks_waiting_for_auth() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut q = State::init(Connection::open_in_memory().unwrap(), dir.path().into()).unwrap();
+        q.catalog_id = "v".into();
+        q.tracks = (1..=2)
+            .map(|part| Track {
+                part,
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(q.add("v", &[0, 1]).unwrap(), 2);
+        let (job, _rx) = q.take().unwrap();
+        q.finish(&job.id, Some(Err(AUTH.into())));
+        q.action("", "pause").unwrap();
+        assert_eq!(q.jobs[0].status, "auth");
+        assert_eq!(q.snapshot()["logged"], false);
+        let value = uuid::Uuid::new_v4().to_string();
+        q.login(value.clone(), false).unwrap();
+        let snapshot = q.snapshot();
+        assert_eq!(snapshot["logged"], true);
+        assert!(!snapshot.to_string().contains(&value));
+        assert_eq!(q.jobs[0].status, "queued");
+        assert!(q.jobs[0].message.is_empty());
+        assert_eq!(q.jobs[1].status, "paused");
+        q.login(String::new(), false).unwrap();
+        assert_eq!(q.snapshot()["logged"], false);
+    }
+    #[test]
     fn recover() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("db");

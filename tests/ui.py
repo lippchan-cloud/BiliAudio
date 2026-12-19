@@ -15,7 +15,7 @@ with sync_playwright() as pw:
         checked:true,busy:false,done:false}))
       const jobs=(window.statuses||[]).map((status,i)=>({
         status,track:rows[i].item,id:'job'+i,options,created:1,label:status}))
-      const data={options,jobs,logged:false,notice:'',active:0,
+      const data={options,jobs,logged:!!window.logged,notice:'',active:0,
         failed:jobs.filter(j=>j.status==='failed').length,
         canPause:jobs.some(j=>j.status==='running'),canResume:jobs.some(j=>j.status==='paused')}
       if(op==='parse'&&window.hold)await new Promise(resolve=>{
@@ -26,6 +26,13 @@ with sync_playwright() as pw:
       if(op==='prefs')cat.options=window.opt=args.options
       if(op==='add')window.selection=args.indices
       if(op==='action')window.lastAction=args
+      if(op==='check'){
+        window.checkCount=(window.checkCount||0)+1
+        if(window.checkResult==='error')return {code:10001,msg:'无法读取 B 站登录状态，请重试'}
+        if(window.checkResult==='ok')window.logged=true
+        return {code:200,data:window.checkResult||'waiting'}
+      }
+      if(op==='logout')window.logged=false
       return {code:200,data:op==='state'?data:op==='add'?args.indices.length:cat}
     }}""")
     p.goto('http://127.0.0.1:4189')
@@ -117,6 +124,29 @@ with sync_playwright() as pw:
     expect(p.locator('.settings')).to_be_visible()
     p.locator('.account').click()
     expect(p.get_by_text('打开 B 站登录页')).to_be_visible()
+    open_login = button('打开 B 站登录页')
+    account = p.locator('.account')
+    open_login.click()
+    expect(account).to_have_text('等待登录确认')
+    button('已扫码，检查登录').click()
+    expect(p.get_by_role('status')).to_contain_text('暂未检测到登录')
+    p.evaluate("window.checkResult='closed'")
+    expect(open_login).to_be_visible()
+    expect(p.get_by_role('status')).to_contain_text('登录窗口已关闭')
+    expect(account).to_have_text('登录 B 站')
+    p.evaluate("window.checkResult='error'")
+    open_login.click()
+    expect(p.get_by_role('status')).to_contain_text('无法读取')
+    p.evaluate("window.checkResult='waiting'")
+    open_login.click()
+    expect(button('已扫码，检查登录')).to_be_visible()
+    p.evaluate("window.checkResult='ok'")
+    expect(account).to_have_text('已登录 B 站')
+    expect(p.get_by_role('dialog')).to_be_hidden()
+    account.click()
+    button('退出登录').click()
+    expect(account).to_have_text('登录 B 站')
+    expect(p.get_by_role('dialog')).to_be_hidden()
     assert not errors, errors
-    print('PASS settings and login prompt')
+    print('PASS settings, manual login check, closure, read failure, retry, success and logout')
     b.close()

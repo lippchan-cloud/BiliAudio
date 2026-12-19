@@ -1,6 +1,6 @@
 {
   "productName": "BiliAudio",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "identifier": "app.biliaudio.local",
   "build": {
     "beforeDevCommand": "npm run dev",

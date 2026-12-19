@@ -35,7 +35,8 @@ function duration(n:number){return n?[...(n>=3600?[Math.floor(n/3600)]:[]),Math.
 function msg(e:unknown){return e instanceof Error?e.message:String(e)}
 function fail(e:unknown){ElMessage.error(msg(e))}
 async function safe(op:string,data={}){try{await api(op,data)}catch(e){fail(e)}}
-let timer=0,fetching=false,checking=false
+let timer=0,fetching=false
+const opening=ref(false),checking=ref(false),loginFeedback=ref('')
 async function refresh(){
  if(fetching)return
  fetching=true
@@ -118,20 +119,51 @@ async function confirmClear(){
 }
 function show(j:Job,play=false){safe('show',{id:j.id,play})}
 async function login(){
- try{await api('login');waiting.value=true}catch(e){fail(e)}
-}
-async function check(){
- if(!waiting.value||checking)return
- checking=true
+ if(opening.value||checking.value)return
+ opening.value=true
+ loginFeedback.value=''
  try{
-  const r=await api<string>('check',{remember:remember.value})
-  if(r!=='waiting'){waiting.value=false;if(r==='ok'){auth.value=false;ElMessage.success('已获取登录状态');await refresh();if(error.value.includes('登录')&&text.value)await parse()}}
- }catch(e){waiting.value=false;fail(e)}
- finally{checking=false}
+  await api('login')
+  waiting.value=true
+ }catch(e){loginFeedback.value=msg(e)}
+ finally{opening.value=false}
 }
-async function logout(){await safe('logout');waiting.value=false;auth.value=false;remember.value=false;await refresh()}
-onMounted(()=>{refresh();timer=window.setInterval(()=>{refresh();check()},1100)})
-onUnmounted(()=>clearInterval(timer))
+async function check(manual=false){
+ if(!waiting.value||checking.value||opening.value)return
+ checking.value=true
+ try{
+  const r=await api<'ok'|'waiting'|'closed'>('check',{remember:remember.value})
+  if(r==='waiting'){
+   if(manual)loginFeedback.value='暂未检测到登录。请在手机上确认登录，并保持 B 站窗口打开。'
+   return
+  }
+  waiting.value=false
+  if(r==='closed'){
+   loginFeedback.value='登录窗口已关闭，未获取到登录状态。请重新打开登录页。'
+   return
+  }
+  loginFeedback.value=''
+  auth.value=false
+  ElMessage.success('已登录 B 站')
+  await refresh()
+  if(error.value.includes('登录')&&text.value)await parse()
+ }catch(e){
+  waiting.value=false
+  loginFeedback.value=msg(e)
+  if(!auth.value)fail(e)
+ }finally{checking.value=false}
+}
+function checkOnFocus(){void check()}
+async function logout(){await safe('logout');waiting.value=false;auth.value=false;remember.value=false;loginFeedback.value='';await refresh()}
+onMounted(()=>{
+ refresh()
+ timer=window.setInterval(()=>{refresh();check()},1100)
+ window.addEventListener('focus',checkOnFocus)
+})
+onUnmounted(()=>{
+ clearInterval(timer)
+ window.removeEventListener('focus',checkOnFocus)
+})
 </script>
 <template>
 <div class="shell">
@@ -144,7 +176,7 @@ onUnmounted(()=>clearInterval(timer))
   <nav><button @click="safe('folder')"><FolderOpen/>保存目录</button><button @click="safe('help')"><CircleHelp/>操作手册<ArrowUpRight class="end" :size="14"/></button><button :class="{active:page==='settings'}" @click="change('settings')"><Settings2/>偏好设置</button></nav>
  </aside>
  <main>
-  <header data-tauri-drag-region><strong>{{pages}}</strong><button class="account" @click="auth=true"><UserRound :size="15"/>{{state?.logged?'已登录 B 站':'登录 B 站'}}<ChevronDown :size="13"/></button></header>
+  <header data-tauri-drag-region><strong>{{pages}}</strong><button class="account" @click="auth=true"><UserRound :size="15"/>{{state?.logged?'已登录 B 站':waiting?'等待登录确认':'登录 B 站'}}<ChevronDown :size="13"/></button></header>
   <div v-if="state?.notice" class="note"><TriangleAlert/>{{state.notice}}<button :disabled="filtering" @click="action('resume')">继续队列</button></div>
   <section v-if="page==='new'" class="view">
    <div class="hero" :class="{compact:cat}">
@@ -199,7 +231,7 @@ onUnmounted(()=>clearInterval(timer))
     <div class="row"><div class="meta"><b>跳过已下载</b><small>按目录、曲目、格式和码率识别已导出的文件。</small></div><el-switch :model-value="opts.skip" @change="v=>prefs({skip:!!v})"/></div>
     <h2>任务</h2>
     <div class="row"><div class="meta"><b>同时下载</b><small>网络不稳定时建议改为 1 个任务。</small></div><el-select :model-value="opts.concurrency" style="width:108px" @change="v=>prefs({concurrency:v})"><el-option v-for="r in [1,2]" :key="r" :label="r+' 个任务'" :value="r"/></el-select></div>
-    <div class="row"><div class="meta"><b>BiliAudio 1.1.1 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
+    <div class="row"><div class="meta"><b>BiliAudio 1.1.2 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
   </section>
   <section v-else class="view">
    <div class="row actions">
@@ -249,10 +281,14 @@ onUnmounted(()=>clearInterval(timer))
     <button class="outline" @click="logout"><LogOut :size="15"/>退出登录</button>
    </template>
    <template v-else>
-    <p>公开内容可以直接解析。需要登录时，在弹出的 B 站官方页面用手机扫码，完成后窗口会自动关闭。</p>
+    <p>公开内容可以直接解析。需要登录时，在 B 站官方页面扫码，并在手机上确认登录。请等待窗口自动关闭。</p>
     <p>应用仅在本机使用 B 站会话。登录不会改变账号的内容访问权限。</p>
-    <el-checkbox v-model="remember" :disabled="waiting">使用系统凭据存储记住登录状态</el-checkbox>
-    <button class="primary wide" @click="login">{{waiting?'回到登录窗口':'打开 B 站登录页'}}<ArrowUpRight :size="16"/></button>
+    <el-checkbox v-model="remember" :disabled="waiting||opening">使用系统凭据存储记住登录状态</el-checkbox>
+    <div v-if="waiting||loginFeedback" class="note" role="status">{{loginFeedback||'正在检测登录状态。已在手机上确认？可以手动检查。'}}</div>
+    <div class="row login-actions">
+     <button :class="waiting?'outline':'primary'" :disabled="opening||checking" @click="login">{{waiting?'回到登录窗口':'打开 B 站登录页'}}<ArrowUpRight :size="16"/></button>
+     <button v-if="waiting" class="primary" :disabled="checking||opening" @click="check(true)">已扫码，检查登录</button>
+    </div>
    </template>
  </el-dialog>
 </div>

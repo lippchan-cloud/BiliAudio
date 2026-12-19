@@ -8,10 +8,10 @@
 
 | 系统 | 芯片或处理器 | 安装包 |
 | --- | --- | --- |
-| macOS 13 及以上 | Apple 芯片，M 系列 | [下载 ARM64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.1/BiliAudio-1.1.1-macos-arm64.dmg) |
-| macOS 13 及以上 | Intel Mac | [下载 x64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.1/BiliAudio-1.1.1-macos-x64.dmg) |
-| Windows 10 / 11 | Intel 或 AMD 64 位电脑 | [下载 x64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.1/BiliAudio-1.1.1-windows-x64-setup.exe) |
-| Windows 11 | ARM 处理器，例如 Snapdragon X | [下载 ARM64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.1/BiliAudio-1.1.1-windows-arm64-setup.exe) |
+| macOS 13 及以上 | Apple 芯片，M 系列 | [下载 ARM64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-macos-arm64.dmg) |
+| macOS 13 及以上 | Intel Mac | [下载 x64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-macos-x64.dmg) |
+| Windows 10 / 11 | Intel 或 AMD 64 位电脑 | [下载 x64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-windows-x64-setup.exe) |
+| Windows 11 | ARM 处理器，例如 Snapdragon X | [下载 ARM64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-windows-arm64-setup.exe) |
 
 **Mac**　在苹果菜单的「关于本机」查看芯片。双击 DMG，把 BiliAudio 拖入「应用程序」，从那里启动。应用使用临时签名，未经过 Apple 公证。
 
@@ -33,7 +33,9 @@
 
 ## 登录和使用范围
 
-公开内容可先匿名解析。需要账号时，通过 B 站官方页面扫码。默认仅本次会话有效，可选用 macOS 钥匙串或 Windows 凭据管理器。退出登录会暂停任务，移除已记住的登录状态。下载时可能生成临时会话文件，正常结束后清理。不要把 Cookie、私人链接、账号信息或带鉴权参数的日志发到 Issues。
+公开内容可先匿名解析。需要账号时，点右上角「登录 B 站」，打开 B 站官方登录页扫码，在手机上确认。请保持登录页打开，直到窗口自动关闭、主界面显示「已登录 B 站」。若状态没有更新，回到主窗口点「等待登录确认」里的「已扫码，检查登录」。如果登录窗口已关闭且仍显示未登录，请重新打开登录页扫码。
+
+默认仅本次会话有效，可选用 macOS 钥匙串或 Windows 凭据管理器。退出登录会暂停任务，移除已记住的登录状态。下载时可能生成临时会话文件，正常结束后清理。不要把 Cookie、私人链接、账号信息或带鉴权参数的日志发到 Issues。
 
 仅处理有权下载、转换的内容，遵守内容授权和平台规则。登录不会解锁账号无权访问的内容。遇到请求限制时请稍后手动继续。站点接口、地区和账号权限都可能影响可用性。
 

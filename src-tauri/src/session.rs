@@ -4,7 +4,7 @@ use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 use std::io::Write;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{webview::Cookie, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tempfile::NamedTempFile;
 const SERVICE: &str = "app.biliaudio.local";
 const ACCOUNT: &str = "bilibili-session";
@@ -55,8 +55,10 @@ pub fn forget() -> Res<()> {
 }
 pub fn open(app: &AppHandle) -> Res<()> {
     if let Some(win) = app.get_webview_window("passport") {
-        let _ = win.set_focus();
-        return Ok(());
+        let _ = win.unminimize();
+        return win
+            .set_focus()
+            .map_err(|_| "无法切换到登录窗口，请重新打开".into());
     }
     WebviewWindowBuilder::new(
         app,
@@ -75,40 +77,67 @@ pub fn open(app: &AppHandle) -> Res<()> {
     .map_err(|_| "无法打开登录窗口".to_string())?;
     Ok(())
 }
+// WKWebView in the pinned Wry version matches the URL host exactly.
+// Query the parent explicitly, keeping the www fallback for host-only sessions.
+const SESSION_URLS: [&str; 2] = ["https://bilibili.com/", "https://www.bilibili.com/"];
+const SESSION_FIELDS: [&str; 7] = [
+    "SESSDATA",
+    "bili_jct",
+    "DedeUserID",
+    "DedeUserID__ckMd5",
+    "buvid3",
+    "buvid4",
+    "sid",
+];
+
+fn collect_session(mut lookup: impl FnMut(url::Url) -> Res<Vec<Cookie<'static>>>) -> Res<String> {
+    let mut fields = std::collections::BTreeMap::new();
+    for url in SESSION_URLS {
+        for cookie in lookup(url.parse().unwrap())? {
+            let Some(domain) = cookie.domain() else {
+                continue;
+            };
+            if !["bilibili.com", "www.bilibili.com"]
+                .iter()
+                .any(|h| domain.eq_ignore_ascii_case(h))
+                || cookie.path().is_some_and(|p| p != "/")
+                || !SESSION_FIELDS.contains(&cookie.name())
+                || cookie.value().is_empty()
+                || cookie
+                    .value()
+                    .bytes()
+                    .any(|b| b.is_ascii_control() || b == b';')
+            {
+                continue;
+            }
+            // WebView2 can return parent-domain cookies for both queries.
+            fields
+                .entry(cookie.name().to_owned())
+                .or_insert_with(|| cookie.value().to_owned());
+        }
+    }
+    if !fields.contains_key("SESSDATA") {
+        return Ok(String::new());
+    }
+    Ok(SESSION_FIELDS
+        .iter()
+        .filter_map(|name| fields.get(*name).map(|value| format!("{name}={value}")))
+        .collect::<Vec<_>>()
+        .join("; "))
+}
+
 pub fn read(app: &AppHandle, remember: bool) -> Res<Option<String>> {
     let Some(win) = app.get_webview_window("passport") else {
         return Ok(None);
     };
-    let data = win
-        .cookies_for_url("https://www.bilibili.com/".parse().unwrap())
-        .map_err(|_| "无法读取本站登录状态".to_string())?;
-    let mut pairs = Vec::new();
-    for c in data {
-        if [
-            "SESSDATA",
-            "bili_jct",
-            "DedeUserID",
-            "DedeUserID__ckMd5",
-            "buvid3",
-            "buvid4",
-            "sid",
-        ]
-        .contains(&c.name())
-            && !c.value().is_empty()
-            && !c.value().contains(['\t', '\n', '\r', ';'])
-        {
-            pairs.push(format!("{}={}", c.name(), c.value()));
-        }
+    let session = collect_session(|url| {
+        win.cookies_for_url(url)
+            .map_err(|_| "无法读取 B 站登录状态，请重试".to_string())
+    })?;
+    if !session.is_empty() && remember {
+        save(&session)?
     }
-    if !pairs.iter().any(|v| v.starts_with("SESSDATA=")) {
-        return Ok(Some(String::new()));
-    }
-    let s = pairs.join("; ");
-    if remember {
-        save(&s)?
-    }
-    let _ = win.close();
-    Ok(Some(s))
+    Ok(Some(session))
 }
 pub fn temp_cookies(cookie: &str) -> Res<Option<NamedTempFile>> {
     if cookie.is_empty() {
@@ -126,4 +155,78 @@ pub fn temp_cookies(cookie: &str) -> Res<Option<NamedTempFile>> {
     f.write_all(data.as_bytes())
         .map_err(|_| "无法传递临时会话".to_string())?;
     Ok(Some(f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_cookie(domain: &'static str, name: &'static str, value: String) -> Cookie<'static> {
+        Cookie::build((name, value))
+            .domain(domain)
+            .path("/")
+            .secure(true)
+            .http_only(true)
+            .build()
+    }
+
+    #[test]
+    fn exact_host_webview_reads_parent_and_www() {
+        for domain in [".bilibili.com", "www.bilibili.com"] {
+            let value = uuid::Uuid::new_v4().to_string();
+            let cookie = test_cookie(domain, "SESSDATA", value.clone());
+            let result = collect_session(|url| {
+                Ok(vec![cookie.clone()]
+                    .into_iter()
+                    .filter(|c| c.domain() == url.domain())
+                    .collect())
+            })
+            .unwrap();
+            assert!(result == format!("SESSDATA={value}"));
+        }
+    }
+
+    #[test]
+    fn duplicate_session_prefers_parent_and_ignores_unrelated_fields() {
+        let value = uuid::Uuid::new_v4().to_string();
+        let result = collect_session(|url| {
+            let mut data = vec![
+                test_cookie(".bilibili.com", "SESSDATA", value.clone()),
+                test_cookie("bilibili.com", "other", value.clone()),
+                test_cookie("bilibili.com", "sid", "bad;value".into()),
+            ];
+            if url.domain() == Some("www.bilibili.com") {
+                data.push(test_cookie(
+                    "www.bilibili.com",
+                    "SESSDATA",
+                    uuid::Uuid::new_v4().to_string(),
+                ));
+            }
+            Ok(data)
+        })
+        .unwrap();
+        assert!(result == format!("SESSDATA={value}"));
+    }
+
+    #[test]
+    fn wait_for_valid_session() {
+        let mut scoped = test_cookie("bilibili.com", "SESSDATA", uuid::Uuid::new_v4().to_string());
+        scoped.set_path("/login");
+        let result = collect_session(|_| {
+            Ok(vec![
+                scoped.clone(),
+                test_cookie("bilibili.com", "SESSDATA", String::new()),
+                test_cookie(
+                    "bilibili.com.invalid",
+                    "SESSDATA",
+                    uuid::Uuid::new_v4().to_string(),
+                ),
+                test_cookie("bilibili.com", "SESSDATA", "bad\nvalue".into()),
+                test_cookie("bilibili.com", "buvid3", uuid::Uuid::new_v4().to_string()),
+            ])
+        })
+        .unwrap();
+        assert!(result.is_empty());
+        assert!(collect_session(|_| Err("读取失败".into())).is_err());
+    }
 }
