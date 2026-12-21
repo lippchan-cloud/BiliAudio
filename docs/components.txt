@@ -1,9 +1,9 @@
-BiliAudio 1.1.2 | Desktop components
+BiliAudio 1.1.3 | Desktop components
 https://github.com/lippchan-cloud/BiliAudio
 
 音频处理由独立的 FFmpeg、FFprobe 和 yt-dlp 命令行程序完成。各组件由其相应版权人提供，保留各自的许可。构建与校验信息见 scripts/components.sh 和 scripts/sources.py。
-同版本发布页的 BiliAudio-component-sources.tar.gz 包含 FFmpeg、LAME、zlib、yt-dlp 源码和构建参数。
-https://github.com/lippchan-cloud/BiliAudio/releases/tag/v1.1.2
+所用媒体组件与 v1.1.2 一致。源码包发布页为： BiliAudio-component-sources.tar.gz 包含 FFmpeg、LAME、zlib、yt-dlp 源码和构建参数。
+https://github.com/lippchan-cloud/BiliAudio/releases/tag/v1.1.3
 
 FFmpeg / FFprobe 9.1
 https://ffmpeg.org/  https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz

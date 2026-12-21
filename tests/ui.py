@@ -14,8 +14,8 @@ with sync_playwright() as pw:
         item:{title,artist:'演示音频',album:'自然声音集',bv:'BV'+i,part:i+1,cover:'',duration:210+i*7},
         checked:true,busy:false,done:false}))
       const jobs=(window.statuses||[]).map((status,i)=>({
-        status,track:rows[i].item,id:'job'+i,options,created:1,label:status}))
-      const data={options,jobs,logged:!!window.logged,notice:'',active:0,
+        status,track:rows[i].item,id:'job'+i,options,created:1,label:status,...(status==='running'?window.progress:{})}))
+      const data={options,jobs,logged:!!window.logged,notice:'',active:jobs.filter(j=>j.status==='running').length,
         failed:jobs.filter(j=>j.status==='failed').length,
         canPause:jobs.some(j=>j.status==='running'),canResume:jobs.some(j=>j.status==='paused')}
       if(op==='parse'&&window.hold)await new Promise(resolve=>{
@@ -120,6 +120,41 @@ with sync_playwright() as pw:
     print("PASS empty lists, filtered actions, safe cancellation and scoped confirmation")
 
     p.set_viewport_size({'width': 890, 'height': 635})
+    job = p.locator('.track.job')
+    status = job.locator('.job-status')
+    bar = job.get_by_role('progressbar')
+
+    def progress(stage, label, **fields):
+        p.evaluate("value=>{window.progress=value}", dict(stage=stage, label=label, **fields))
+
+    progress('preparing', '准备中', elapsedSeconds=8, progress=98, progressKnown=False)
+    expect(status).to_have_text('准备中 · 00:08')
+    expect(bar).to_have_count(0)
+    expect(status.locator('.spin')).to_be_visible()
+    p.screenshot(path='.build/progress-preparing.png')
+    progress('connecting', '连接中', elapsedSeconds=10)
+    expect(status).to_have_text('连接中 · 00:10')
+    progress('downloading', '下载中', downloadedBytes=1024, progressKnown=False)
+    expect(job.locator('.transfer')).to_have_text('已下载 1.0 KB')
+    expect(bar).to_have_count(0)
+    progress('downloading', '下载中', downloadedBytes=1024, totalBytes=1024000, progress=0.1, progressKnown=True)
+    expect(status).to_have_text('下载中 <1%')
+    progress('downloading', '下载中', downloadedBytes=8100000, totalBytes=10000000, progress=81, progressKnown=True)
+    expect(bar).to_have_attribute('aria-valuenow', '81')
+    expect(status).to_have_text('下载中 81%')
+    expect(job.locator('.transfer')).to_have_text('8.1 MB / 10.0 MB')
+    p.wait_for_function("""()=>{const b=document.querySelector('.bar');return b&&Math.abs(b.firstChild.getBoundingClientRect().width/b.getBoundingClientRect().width-.81)<.002}""")
+    p.screenshot(path='.build/progress-transfer.png')
+    progress('downloading', '下载中', downloadedBytes=9995000, totalBytes=10000000, progress=99.95, progressKnown=True)
+    expect(status).to_have_text('下载中 99%')
+    progress('transcoding', '转码中', progress=24, progressKnown=True)
+    expect(status).to_have_text('转码中 24%')
+    expect(bar).to_have_attribute('aria-valuenow', '24')
+    expect(job.locator('.transfer small')).to_have_count(0)
+    progress('saving', '保存中', progressKnown=False)
+    expect(status).to_have_text('保存中')
+    expect(bar).to_have_count(0)
+    print('PASS startup, unknown size, first bytes, precise download percentage and separate conversion')
     button("偏好设置").click()
     expect(p.locator('.settings')).to_be_visible()
     p.locator('.account').click()

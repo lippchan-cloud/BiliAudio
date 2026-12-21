@@ -32,10 +32,25 @@ const clearOpen=ref(false),clearIds=ref<string[]>([]),cancelClear=ref<HTMLButton
 const pages=computed(()=>page.value==='settings'?'偏好设置':nav.find(v=>v.id===page.value)?.label)
 function change(p:Page){page.value=p;search.value='';range.value=''}
 function duration(n:number){return n?[...(n>=3600?[Math.floor(n/3600)]:[]),Math.floor(n%3600/60),n%60].map(k=>String(k).padStart(2,'0')).join(':'):'—'}
+function sizeText(bytes:number){
+ if(bytes<1000)return bytes+' B'
+ if(bytes<1e6)return (bytes/1e3).toFixed(1)+' KB'
+ if(bytes<1e9)return (bytes/1e6).toFixed(1)+' MB'
+ return (bytes/1e9).toFixed(2)+' GB'
+}
+function statusText(job:Job){
+ if(job.status!=='running')return job.label
+ if(job.progressKnown){
+  const percent=job.progress>0&&job.progress<1?'<1':Math.floor(job.progress)
+  return job.label+' '+percent+'%'
+ }
+ if(job.elapsedSeconds&&(job.stage==='preparing'||job.stage==='connecting'))return job.label+' · '+duration(job.elapsedSeconds)
+ return job.label
+}
 function msg(e:unknown){return e instanceof Error?e.message:String(e)}
 function fail(e:unknown){ElMessage.error(msg(e))}
 async function safe(op:string,data={}){try{await api(op,data)}catch(e){fail(e)}}
-let timer=0,fetching=false
+let timer=0,loginTimer=0,fetching=false
 const opening=ref(false),checking=ref(false),loginFeedback=ref('')
 async function refresh(){
  if(fetching)return
@@ -155,13 +170,21 @@ async function check(manual=false){
 }
 function checkOnFocus(){void check()}
 async function logout(){await safe('logout');waiting.value=false;auth.value=false;remember.value=false;loginFeedback.value='';await refresh()}
+const watchingQueue=computed(()=>page.value==='queue'&&!!state.value?.active)
+function scheduleRefresh(){
+ clearInterval(timer)
+ timer=window.setInterval(refresh,watchingQueue.value?300:1100)
+}
+watch(watchingQueue,scheduleRefresh)
 onMounted(()=>{
  refresh()
- timer=window.setInterval(()=>{refresh();check()},1100)
+ scheduleRefresh()
+ loginTimer=window.setInterval(check,1100)
  window.addEventListener('focus',checkOnFocus)
 })
 onUnmounted(()=>{
  clearInterval(timer)
+ clearInterval(loginTimer)
  window.removeEventListener('focus',checkOnFocus)
 })
 </script>
@@ -220,7 +243,7 @@ onUnmounted(()=>{
    <template v-else>
     <div class="row title"><h2>最近任务</h2><span class="spacer"></span><button @click="change('queue')">下载队列<ChevronRight :size="15"/></button></div>
     <div v-if="!state?.jobs.length" class="empty"><div class="glyph"><Headphones :size="26"/></div><b>{{busy?'正在获取视频信息…':'还没有下载任务'}}</b><p>{{busy?'大型合集会分页加载，请稍候。':'解析后可选择分集、音质和保存位置。'}}</p></div>
-    <button v-for="j in state?.jobs.slice(0,4)" :key="j.id" class="row track" @click="change(j.status==='done'?'history':'queue')"><FileAudio2/><div class="meta"><b>{{j.track.title}}</b><small>{{j.options.format.toUpperCase()}} · {{j.options.rate}} kbps</small></div><small>{{j.label}}</small><ChevronRight :size="15"/></button>
+    <button v-for="j in state?.jobs.slice(0,4)" :key="j.id" class="row track" @click="change(j.status==='done'?'history':'queue')"><FileAudio2/><div class="meta"><b>{{j.track.title}}</b><small>{{j.options.format.toUpperCase()}} · {{j.options.rate}} kbps</small></div><small>{{statusText(j)}}</small><ChevronRight :size="15"/></button>
    </template>
   </section>
   <section v-else-if="page==='settings'&&opts" class="view settings">
@@ -231,7 +254,7 @@ onUnmounted(()=>{
     <div class="row"><div class="meta"><b>跳过已下载</b><small>按目录、曲目、格式和码率识别已导出的文件。</small></div><el-switch :model-value="opts.skip" @change="v=>prefs({skip:!!v})"/></div>
     <h2>任务</h2>
     <div class="row"><div class="meta"><b>同时下载</b><small>网络不稳定时建议改为 1 个任务。</small></div><el-select :model-value="opts.concurrency" style="width:108px" @change="v=>prefs({concurrency:v})"><el-option v-for="r in [1,2]" :key="r" :label="r+' 个任务'" :value="r"/></el-select></div>
-    <div class="row"><div class="meta"><b>BiliAudio 1.1.2 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
+    <div class="row"><div class="meta"><b>BiliAudio 1.1.3 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
   </section>
   <section v-else class="view">
    <div class="row actions">
@@ -251,9 +274,14 @@ onUnmounted(()=>{
     <div class="meta"><b :title="j.file||j.track.title">{{j.track.title}}</b>
      <small>{{j.options.format.toUpperCase()}} · {{j.options.rate}} kbps · {{j.track.artist||j.track.bv}} · {{new Date(j.created*1000).toLocaleDateString()}}</small>
      <p v-if="j.message" class="reason">{{j.message}}</p>
-     <div v-if="j.status==='running'" class="bar"><i :style="{width:j.progress+'%'}"/></div>
+     <div v-if="j.status==='running'&&(j.progressKnown||j.downloadedBytes)" class="transfer row">
+      <div v-if="j.progressKnown" :key="j.stage" class="bar" :class="{encoding:j.stage==='transcoding'}" role="progressbar" :aria-label="j.label" :aria-valuenow="j.progress" aria-valuemin="0" aria-valuemax="100"><i :style="{width:j.progress+'%'}"/></div>
+      <small v-if="j.downloadedBytes">{{j.totalBytes?'':'已下载 '}}{{sizeText(j.downloadedBytes)}}<template v-if="j.totalBytes"> / {{sizeText(j.totalBytes)}}</template></small>
+     </div>
     </div>
-    <small :class="{ok:j.status==='done',bad:j.status==='failed'}">{{j.label}} {{j.status==='running'?Math.round(j.progress)+'%':''}}</small>
+    <small class="job-status" :class="{ok:j.status==='done',bad:j.status==='failed'}">
+     <LoaderCircle v-if="j.status==='running'&&!j.progressKnown" :size="14" class="spin" aria-hidden="true"/>{{statusText(j)}}
+    </small>
     <div class="row buttons">
      <template v-if="j.status==='done'"><button title="播放" @click="show(j,true)"><Play/></button><button title="打开所在文件夹" @click="show(j)"><FolderOpen/></button></template>
      <button v-else-if="j.status==='auth'" @click="auth=true">登录</button>

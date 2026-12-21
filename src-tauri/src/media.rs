@@ -1,4 +1,4 @@
-use crate::queue::Core;
+use crate::queue::{Core, Progress};
 use crate::{model::*, session};
 use lofty::file::AudioFile;
 use serde_json::Value;
@@ -154,9 +154,9 @@ fn download_cmd(bin: &Path, dir: &Path, url: &str, cover: bool) -> Command {
             "--newline",
             "--progress",
             "--progress-delta",
-            "0.4",
+            "0.2",
             "--progress-template",
-            "download:P%(progress._percent_str)s",
+            "download:B%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s",
             "--print",
             "before_dl:M%(.{title,uploader,duration,availability})j",
             "--print",
@@ -171,15 +171,39 @@ fn download_cmd(bin: &Path, dir: &Path, url: &str, cover: bool) -> Command {
     c.arg("--").arg(url);
     c
 }
+fn download_progress(line: &str) -> Option<Progress> {
+    let mut fields = line.strip_prefix('B')?.split('|');
+    match fields.next()? {
+        "finished" => Some(Progress::Downloaded),
+        "downloading" => {
+            let bytes = fields.next()?.trim().parse::<u64>().ok()?;
+            if bytes == 0 {
+                return Some(Progress::Connecting);
+            }
+            let total = fields
+                .next()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|&n| n >= bytes);
+            Some(Progress::Downloading { bytes, total })
+        }
+        _ => None,
+    }
+}
 async fn transcode(
     bin: &Path,
     dir: &Path,
     source: &Path,
     job: &Job,
     picture: Option<&Path>,
-    report: &impl Fn(f32),
+    report: &impl Fn(Progress),
 ) -> Res<PathBuf> {
     let t = &job.track;
+    report(Progress::Transcoding {
+        micros: 0,
+        seconds: t.duration,
+    });
     let mp3 = job.options.format == "mp3";
     let out = dir.join(format!("export.{}", job.options.format));
     let mut c = tool(bin, "ffmpeg");
@@ -240,9 +264,12 @@ async fn transcode(
     run(c, |l| {
         if let Some(us) = l
             .strip_prefix("out_time_us=")
-            .and_then(|x| x.parse::<f32>().ok())
+            .and_then(|x| x.parse::<u64>().ok())
         {
-            report(76.0 + 22.0 * (us / 1e6 / t.duration.max(1) as f32).clamp(0., 1.))
+            report(Progress::Transcoding {
+                micros: us,
+                seconds: t.duration,
+            })
         }
     })
     .await
@@ -289,13 +316,11 @@ async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf
     let mut meta = Value::Null;
     let progress = |p| core.progress(&job.id, p);
     run(cmd, |line| {
-        if let Some(p) = line
-            .strip_prefix('P')
-            .and_then(|s| s.trim().trim_end_matches('%').parse::<f32>().ok())
-        {
-            progress(p.clamp(0., 100.) * 0.74)
+        if let Some(p) = download_progress(line) {
+            progress(p)
         }
         if let Some(v) = line.strip_prefix('M') {
+            progress(Progress::Connecting);
             meta = serde_json::from_str(v).unwrap_or_default()
         }
         if let Some(v) = line.strip_prefix('F') {
@@ -331,7 +356,6 @@ async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf
     {
         job.track.duration = meta["duration"].as_f64().unwrap_or(0.) as u64;
     }
-    progress(76.);
     let image = ["jpg", "jpeg", "webp", "png", "avif"]
         .iter()
         .map(|e| dir.join(format!("source.{e}")))
@@ -345,6 +369,7 @@ async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf
         }
         v => v?,
     };
+    progress(Progress::Saving);
     let dst = publish(&job, &result)?;
     if with_cover && !job.track.album.is_empty() {
         if let Some(img) = image.filter(|p| p.extension().is_some_and(|x| x == "jpg")) {
@@ -366,6 +391,32 @@ async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transfer_counts_received_bytes_including_resume() {
+        for (line, bytes, total) in [
+            ("Bdownloading|1024|1132668", 1024, Some(1132668)),
+            ("Bdownloading|378580|1132668", 378580, Some(1132668)),
+            ("Bdownloading|1024|NA", 1024, None),
+            ("Bdownloading|1024|0", 1024, None),
+            ("Bdownloading|1024|900", 1024, None),
+        ] {
+            assert_eq!(
+                download_progress(line),
+                Some(Progress::Downloading { bytes, total })
+            );
+        }
+        assert_eq!(
+            download_progress("Bdownloading|0|123"),
+            Some(Progress::Connecting)
+        );
+        assert_eq!(
+            download_progress("Bfinished|123|123"),
+            Some(Progress::Downloaded)
+        );
+        assert_eq!(download_progress("Bdownloading|NA|NA"), None);
+        assert_eq!(download_progress("M{}"), None);
+    }
+
     #[tokio::test]
     async fn local_conversion() {
         let root = tempfile::tempdir().unwrap();
@@ -463,7 +514,7 @@ mod pipeline {
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=330:duration=2"
+                "sine=frequency=330:duration=32"
             ])
             .arg(&tone)
             .status()
@@ -471,6 +522,7 @@ mod pipeline {
             .unwrap()
             .success());
         let bytes = fs::read(tone).unwrap();
+        let size = bytes.len() as u64;
         let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/sample.m4a", tcp.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -479,7 +531,13 @@ mod pipeline {
                 let _ = stream.read(&mut req).await;
                 let head=format!("HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len());
                 let _ = stream.write_all(head.as_bytes()).await;
-                let _ = stream.write_all(&bytes).await;
+                // Leave time to observe at least one progress sample before EOF.
+                for chunk in bytes.chunks(8192) {
+                    if stream.write_all(chunk).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(45)).await;
+                }
             }
         });
         let mut q = State::init(
@@ -496,12 +554,38 @@ mod pipeline {
             ..Default::default()
         }];
         q.add("s", &[0]).unwrap();
-        let job = q.jobs[0].clone();
+        let (job, _stop) = q.take().unwrap();
         let core = Arc::new(Core {
             state: Mutex::new(q),
             bin,
         });
-        let (track, dest, _) = export(core, job, &url).await.unwrap();
+        let snapshot = || core.state.lock().unwrap().snapshot()["jobs"][0].clone();
+        assert_eq!(snapshot()["stage"], "preparing");
+        assert_eq!(snapshot()["progressKnown"], false);
+        let work = export(core.clone(), job, &url);
+        tokio::pin!(work);
+        let mut first_bytes = None;
+        let (track, dest, _) = loop {
+            tokio::select! {
+                result = &mut work => break result.unwrap(),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
+                    let sample = snapshot();
+                    if sample["stage"] == "downloading" {
+                        let bytes = sample["downloadedBytes"].as_u64().unwrap();
+                        assert_eq!(sample["totalBytes"], size);
+                        assert_eq!(sample["progressKnown"], true);
+                        let actual = sample["progress"].as_f64().unwrap();
+                        assert!((actual - 100. * bytes as f64 / size as f64).abs() < 0.001);
+                        if first_bytes.is_none() {
+                            eprintln!("First progress sample: {bytes}/{size} bytes ({actual:.3}%)");
+                            first_bytes = Some(bytes);
+                        }
+                    }
+                }
+            }
+        };
+        assert!(first_bytes.is_some_and(|bytes| bytes > 0 && bytes < size));
+        assert_eq!(snapshot()["stage"], "saving");
         assert_eq!(track.title, "sample");
         assert!(dest.ends_with("sample.mp3"));
         assert!(dest.metadata().unwrap().len() > 1000);

@@ -107,7 +107,16 @@ header{height:81px;padding:0 38px;display:flex;align-items:center;justify-conten
 }
 main>.note{margin:0 38px 15px}
 .buttons{gap:10px;min-width:74px;justify-content:flex-end;button{padding:4px}svg{width:16px}}
-.bar{height:4px;background:#f4eeea;overflow:hidden;border-radius:5px;margin:4px 0;max-width:420px;i{height:100%;display:block;background:var(--accent);transition:width .3s}}
+.job-status{display:flex;align-items:center;gap:6px;white-space:nowrap;min-width:100px;justify-content:flex-end;
+ .spin{color:var(--accent)}
+}
+.transfer{min-height:16px;max-width:480px;gap:10px;
+ small{flex:none}
+}
+.bar{height:4px;flex:1;background:#f4eeea;overflow:hidden;border-radius:5px;
+ i{height:100%;display:block;background:var(--accent);transition:width .2s}
+ &.encoding i{background:#198969}
+}
 .settings{h2{margin:18px 0 6px}.row{padding:18px 0;border-bottom:1px solid var(--line)}.meta{gap:6px}}
 .login-actions{margin-top:12px;button{flex:1;min-height:40px;padding:0 10px}}
 .el-dialog{padding:24px!important;border-radius:18px!important;p{margin-bottom:14px}}

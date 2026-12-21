@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::oneshot;
 pub fn now() -> u64 {
@@ -14,6 +14,55 @@ pub fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+// Only live workers have a measurable phase. Saved jobs may contain a
+// percentage from an older attempt or an older version of the app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Preparing,
+    Connecting,
+    Downloading { bytes: u64, total: Option<u64> },
+    Downloaded,
+    Transcoding { micros: u64, seconds: u64 },
+    Saving,
+}
+
+struct Running {
+    stop: oneshot::Sender<()>,
+    started: Instant,
+    progress: Progress,
+}
+
+impl Running {
+    fn annotate(&self, v: &mut Value) {
+        let (stage, label, percent) = match self.progress {
+            Progress::Preparing => ("preparing", "准备中", None),
+            Progress::Connecting => ("connecting", "连接中", None),
+            Progress::Downloading { bytes, total } => {
+                let total = total.filter(|&n| n > 0 && n >= bytes);
+                v["downloadedBytes"] = json!(bytes);
+                v["totalBytes"] = json!(total);
+                (
+                    "downloading",
+                    "下载中",
+                    total.map(|n| 100.0 * bytes as f64 / n as f64),
+                )
+            }
+            Progress::Downloaded => ("downloaded", "下载完成", Some(100.0)),
+            Progress::Transcoding { micros, seconds } => {
+                let percent = (seconds > 0 && micros > 0)
+                    .then(|| (micros as f64 / (seconds as f64 * 10_000.)).min(99.9));
+                ("transcoding", "转码中", percent)
+            }
+            Progress::Saving => ("saving", "保存中", None),
+        };
+        v["stage"] = json!(stage);
+        v["label"] = json!(label);
+        v["elapsedSeconds"] = json!(self.started.elapsed().as_secs());
+        v["progressKnown"] = json!(percent.is_some());
+        v["progress"] = json!(percent.unwrap_or_default());
+    }
+}
+
 pub struct State {
     db: Connection,
     pub jobs: Vec<Job>,
@@ -23,7 +72,7 @@ pub struct State {
     pub tracks: Vec<Track>,
     pub catalog_id: String,
     pub notice: String,
-    running: HashMap<String, oneshot::Sender<()>>,
+    running: HashMap<String, Running>,
     pub busy: bool,
 }
 pub struct Core {
@@ -159,10 +208,13 @@ impl State {
             .rev()
             .map(|j| {
                 let mut v = serde_json::to_value(j).unwrap();
+                if let Some(active) = self.running.get(&j.id) {
+                    active.annotate(&mut v);
+                    return v;
+                }
                 v["label"] = json!(match j.status.as_str() {
                     "done" => "已完成",
-                    "running" if j.progress >= 76. => "转码中",
-                    "running" => "下载中",
+                    "running" => "准备中",
                     "queued" => "等待中",
                     "auth" => "等待登录",
                     "paused" => "已暂停",
@@ -271,8 +323,8 @@ impl State {
             }
             match (action, j.status.as_str()) {
                 ("pause", "queued" | "running") => {
-                    if let Some(stop) = self.running.remove(&j.id) {
-                        let _ = stop.send(());
+                    if let Some(active) = self.running.remove(&j.id) {
+                        let _ = active.stop.send(());
                         j.status = "stopping".into()
                     } else {
                         j.status = "paused".into()
@@ -289,7 +341,7 @@ impl State {
         }
         Ok(())
     }
-    fn take(&mut self) -> Option<(Job, oneshot::Receiver<()>)> {
+    pub(super) fn take(&mut self) -> Option<(Job, oneshot::Receiver<()>)> {
         if self.notice == LIMIT
             || self.running.len() >= self.opts.concurrency
             || self.jobs.iter().any(|j| j.status == "stopping")
@@ -298,13 +350,21 @@ impl State {
         }
         let j = self.jobs.iter_mut().find(|j| j.status == "queued")?;
         j.status = "running".into();
+        j.progress = 0.;
         if save(&self.db, j).is_err() {
             j.status = "paused".into();
             self.notice = DB_ERROR.into();
             return None;
         }
         let (tx, rx) = oneshot::channel();
-        self.running.insert(j.id.clone(), tx);
+        self.running.insert(
+            j.id.clone(),
+            Running {
+                stop: tx,
+                started: Instant::now(),
+                progress: Progress::Preparing,
+            },
+        );
         Some((j.clone(), rx))
     }
     fn finish(&mut self, id: &str, result: Option<Res<(Track, PathBuf, String)>>) {
@@ -351,16 +411,9 @@ impl Core {
     pub fn cookie(&self) -> String {
         self.state.lock().unwrap().cookie.clone()
     }
-    pub fn progress(&self, id: &str, p: f32) {
-        if let Some(j) = self
-            .state
-            .lock()
-            .unwrap()
-            .jobs
-            .iter_mut()
-            .find(|j| j.id == id)
-        {
-            j.progress = p
+    pub fn progress(&self, id: &str, progress: Progress) {
+        if let Some(active) = self.state.lock().unwrap().running.get_mut(id) {
+            active.progress = progress;
         }
     }
     pub async fn schedule(self: Arc<Self>) {
@@ -385,6 +438,84 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_snapshot_and_resume_wait_for_real_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut q = State::init(Connection::open_in_memory().unwrap(), dir.path().into()).unwrap();
+        q.catalog_id = "v".into();
+        q.tracks = vec![Track::default()];
+        q.add("v", &[0]).unwrap();
+        q.jobs[0].progress = 98.; // legacy value on a restored job
+        let (job, _rx) = q.take().unwrap();
+        let core = Core {
+            state: Mutex::new(q),
+            bin: dir.path().into(),
+        };
+        let current = || core.state.lock().unwrap().snapshot()["jobs"][0].clone();
+        assert_eq!(current()["stage"], "preparing");
+        assert_eq!(current()["progressKnown"], false);
+        assert_eq!(current()["progress"], 0.);
+        core.progress(&job.id, Progress::Connecting);
+        assert_eq!(current()["label"], "连接中");
+        core.progress(
+            &job.id,
+            Progress::Downloading {
+                bytes: 1024,
+                total: None,
+            },
+        );
+        assert_eq!(current()["downloadedBytes"], 1024);
+        assert_eq!(current()["progressKnown"], false);
+        core.progress(
+            &job.id,
+            Progress::Downloading {
+                bytes: 80,
+                total: Some(100),
+            },
+        );
+        assert_eq!(current()["progress"], 80.);
+        assert_eq!(current()["label"], "下载中");
+        {
+            let mut q = core.state.lock().unwrap();
+            q.action(&job.id, "pause").unwrap();
+            q.finish(&job.id, None);
+            q.action(&job.id, "resume").unwrap();
+            q.take().unwrap();
+        }
+        assert_eq!(current()["progressKnown"], false);
+        assert_eq!(current()["stage"], "preparing");
+        core.progress(
+            &job.id,
+            Progress::Downloading {
+                bytes: 81,
+                total: Some(100),
+            },
+        );
+        assert_eq!(current()["progress"], 81.);
+        core.progress(&job.id, Progress::Downloaded);
+        assert_eq!(current()["progress"], 100.);
+        core.progress(
+            &job.id,
+            Progress::Transcoding {
+                micros: 5_000_000,
+                seconds: 0,
+            },
+        );
+        assert_eq!(current()["progressKnown"], false);
+        core.progress(
+            &job.id,
+            Progress::Transcoding {
+                micros: 5_000_000,
+                seconds: 20,
+            },
+        );
+        assert_eq!(current()["label"], "转码中");
+        assert_eq!(current()["progress"], 25.);
+        core.progress(&job.id, Progress::Saving);
+        assert_eq!(current()["stage"], "saving");
+        assert_eq!(current()["progressKnown"], false);
+    }
+
     #[test]
     fn login_resumes_only_tasks_waiting_for_auth() {
         let dir = tempfile::tempdir().unwrap();

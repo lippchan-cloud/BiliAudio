@@ -8,16 +8,18 @@
 
 | 系统 | 芯片或处理器 | 安装包 |
 | --- | --- | --- |
-| macOS 13 及以上 | Apple 芯片，M 系列 | [下载 ARM64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-macos-arm64.dmg) |
-| macOS 13 及以上 | Intel Mac | [下载 x64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-macos-x64.dmg) |
-| Windows 10 / 11 | Intel 或 AMD 64 位电脑 | [下载 x64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-windows-x64-setup.exe) |
-| Windows 11 | ARM 处理器，例如 Snapdragon X | [下载 ARM64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.2/BiliAudio-1.1.2-windows-arm64-setup.exe) |
+| macOS 13 及以上 | Apple 芯片，M 系列 | [下载 ARM64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.3/BiliAudio-1.1.3-macos-arm64.dmg) |
+| macOS 13 及以上 | Intel Mac | [下载 x64 DMG](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.3/BiliAudio-1.1.3-macos-x64.dmg) |
+| Windows 10 / 11 | Intel 或 AMD 64 位电脑 | [下载 x64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.3/BiliAudio-1.1.3-windows-x64-setup.exe) |
+| Windows 11 | ARM 处理器，例如 Snapdragon X | [下载 ARM64 EXE](https://github.com/lippchan-cloud/BiliAudio/releases/download/v1.1.3/BiliAudio-1.1.3-windows-arm64-setup.exe) |
 
 **Mac**　在苹果菜单的「关于本机」查看芯片。双击 DMG，把 BiliAudio 拖入「应用程序」，从那里启动。应用使用临时签名，未经过 Apple 公证。
 
 **Windows**　在「设置 → 系统 → 系统信息」中查看系统类型。运行对应的 EXE，按向导安装到当前账户。缺少 WebView2 时需要联网安装。应用和安装程序没有商业代码签名，系统可能提示未知发布者。
 
 请从本仓库的 Releases 下载，使用 SHA256SUMS.txt 核对完整性。无需关闭系统保护。Windows 安装引导程序与应用的架构可以不同，构建会检查实际安装的主程序、FFmpeg、FFprobe 和 yt-dlp。
+
+下载队列的初始准备阶段会显示已用时间。开始传输后，按实际接收的字节显示下载进度。
 
 ![BiliAudio 提取音频首页](docs/images/home.png)
 
