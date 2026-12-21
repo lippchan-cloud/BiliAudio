@@ -1,5 +1,5 @@
 use crate::queue::{Core, Progress};
-use crate::{model::*, session};
+use crate::{catalog::Catalog, model::*, session, stream};
 use lofty::file::AudioFile;
 use serde_json::Value;
 use std::sync::Arc;
@@ -294,19 +294,20 @@ async fn transcode(
     }
     Ok(out)
 }
-pub async fn execute(core: Arc<Core>, job: Job) -> Res<(Track, PathBuf, String)> {
-    let url = job.track.link();
-    export(core, job, &url).await
-}
-async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf, String)> {
-    let dir = dunce::canonicalize(prepare(&job)?).map_err(|_| "无法定位临时目录")?;
+async fn compatible(
+    core: &Core,
+    job: &mut Job,
+    dir: &Path,
+    url: &str,
+) -> Res<(PathBuf, Option<PathBuf>)> {
+    core.progress(&job.id, Progress::Starting);
     let file = session::temp_cookies(&core.cookie())?;
-    let mut cmd = download_cmd(&core.bin, &dir, url, job.options.cover);
+    let mut cmd = download_cmd(&core.bin, dir, url, job.options.cover);
     // Append cookies via a private temporary file, never through process arguments as plain text.
     if let Some(f) = file.as_ref() {
         let mut wrapped = Command::new(crate::platform::binary(&core.bin, "yt-dlp"));
         wrapped
-            .current_dir(&dir)
+            .current_dir(dir)
             .arg("--cookies")
             .arg(f.path())
             .args(cmd.as_std().get_args());
@@ -337,7 +338,7 @@ async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf
             .ok()
             .as_deref()
             .and_then(Path::parent)
-            != Some(dir.as_path())
+            != Some(dir)
     {
         return Err("音频临时文件异常".into());
     }
@@ -360,6 +361,37 @@ async fn export(core: Arc<Core>, mut job: Job, url: &str) -> Res<(Track, PathBuf
         .iter()
         .map(|e| dir.join(format!("source.{e}")))
         .find(|p| p.is_file() && !p.is_symlink() && job.options.cover);
+    Ok((source, image))
+}
+pub async fn execute(core: Arc<Core>, mut job: Job) -> Res<(Track, PathBuf, String)> {
+    let dir = dunce::canonicalize(prepare(&job)?).map_err(|_| "无法定位临时目录")?;
+    let cookie = core.cookie();
+    let catalog = Catalog::new(&cookie, &core.bin)?;
+    let mut candidate = job.clone();
+    let files = match stream::download(&catalog, &mut candidate, &dir, &|p| {
+        core.progress(&job.id, p)
+    })
+    .await
+    {
+        Ok(files) => {
+            job = candidate;
+            files
+        }
+        Err(e) if stream::can_fallback(&e) => {
+            let url = job.track.link();
+            compatible(&core, &mut job, &dir, &url).await?
+        }
+        Err(e) => return Err(e),
+    };
+    finish_export(&core, job, dir, files).await
+}
+async fn finish_export(
+    core: &Core,
+    job: Job,
+    dir: PathBuf,
+    (source, image): (PathBuf, Option<PathBuf>),
+) -> Res<(Track, PathBuf, String)> {
+    let progress = |p| core.progress(&job.id, p);
     let mut with_cover = image.is_some();
     let result = match transcode(&core.bin, &dir, &source, &job, image.as_deref(), &progress).await
     {
@@ -504,6 +536,13 @@ mod pipeline {
     use tokio::{io::AsyncWriteExt, net::TcpListener};
     #[tokio::test]
     async fn local_pipeline() {
+        pipeline(false).await;
+    }
+    #[tokio::test]
+    async fn rust_audio_pipeline() {
+        pipeline(true).await;
+    }
+    async fn pipeline(native: bool) {
         let temp = tempfile::tempdir().unwrap();
         let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin");
         let tone = temp.path().join("tone.m4a");
@@ -562,7 +601,24 @@ mod pipeline {
         let snapshot = || core.state.lock().unwrap().snapshot()["jobs"][0].clone();
         assert_eq!(snapshot()["stage"], "preparing");
         assert_eq!(snapshot()["progressKnown"], false);
-        let work = export(core.clone(), job, &url);
+        let started = std::time::Instant::now();
+        let work = async {
+            let mut job = job;
+            let dir = dunce::canonicalize(prepare(&job)?).unwrap();
+            let files = if native {
+                job.track.title = "sample".into();
+                let source = dir.join("audio.m4a");
+                let client = reqwest::Client::builder().no_proxy().build().unwrap();
+                stream::transfer(&client, &[url.parse().unwrap()], &source, &|p| {
+                    core.progress(&job.id, p)
+                })
+                .await?;
+                (source, None)
+            } else {
+                compatible(&core, &mut job, &dir, &url).await?
+            };
+            finish_export(&core, job, dir, files).await
+        };
         tokio::pin!(work);
         let mut first_bytes = None;
         let (track, dest, _) = loop {
@@ -577,13 +633,14 @@ mod pipeline {
                         let actual = sample["progress"].as_f64().unwrap();
                         assert!((actual - 100. * bytes as f64 / size as f64).abs() < 0.001);
                         if first_bytes.is_none() {
-                            eprintln!("First progress sample: {bytes}/{size} bytes ({actual:.3}%)");
+                            eprintln!("Native={native}, first sample in {:?}, {bytes}/{size} bytes ({actual:.3}%)", started.elapsed());
                             first_bytes = Some(bytes);
                         }
                     }
                 }
             }
         };
+        eprintln!("Native={native}, exported in {:?}", started.elapsed());
         assert!(first_bytes.is_some_and(|bytes| bytes > 0 && bytes < size));
         assert_eq!(snapshot()["stage"], "saving");
         assert_eq!(track.title, "sample");

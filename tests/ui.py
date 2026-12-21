@@ -14,8 +14,9 @@ with sync_playwright() as pw:
         item:{title,artist:'演示音频',album:'自然声音集',bv:'BV'+i,part:i+1,cover:'',duration:210+i*7},
         checked:true,busy:false,done:false}))
       const jobs=(window.statuses||[]).map((status,i)=>({
-        status,track:rows[i].item,id:'job'+i,options,created:1,label:status,...(status==='running'?window.progress:{})}))
-      const data={options,jobs,logged:!!window.logged,notice:'',active:jobs.filter(j=>j.status==='running').length,
+        status,track:rows[i].item,id:'job'+i,options,created:Math.floor(Date.now()/1000),label:status==="queued"?"等待中":status,...(status==='running'?(window.demo&&i===1?{stage:'resolving',label:'获取音轨',elapsedSeconds:1,progressKnown:false}:window.progress):{})}))
+      const queue={total:149,completed:30,running:2}
+      const data={options,queue,jobs,logged:!!window.logged,notice:'',active:window.demo?119:jobs.filter(j=>j.status==='running').length,
         failed:jobs.filter(j=>j.status==='failed').length,
         canPause:jobs.some(j=>j.status==='running'),canResume:jobs.some(j=>j.status==='paused')}
       if(op==='parse'&&window.hold)await new Promise(resolve=>{
@@ -31,6 +32,11 @@ with sync_playwright() as pw:
         if(window.checkResult==='error')return {code:10001,msg:'无法读取 B 站登录状态，请重试'}
         if(window.checkResult==='ok')window.logged=true
         return {code:200,data:window.checkResult||'waiting'}
+      }
+      if(op==='profile'){
+        window.profiles=(window.profiles||0)+1
+        if(window.profileError)return {code:10001,msg:'network'}
+        return {code:200,data:window.expired?{status:'expired'}:{status:'verified',name:'林间来信',uid:'10086',level:5,vip:true,avatar:'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2250%22 height=%2250%22%3E%3Ccircle cx=%2225%22 cy=%2225%22 r=%2225%22 fill=%22%23f79356%22/%3E%3C/svg%3E'}}
       }
       if(op==='logout')window.logged=false
       return {code:200,data:op==='state'?data:op==='add'?args.indices.length:cat}
@@ -127,23 +133,27 @@ with sync_playwright() as pw:
     def progress(stage, label, **fields):
         p.evaluate("value=>{window.progress=value}", dict(stage=stage, label=label, **fields))
 
-    progress('preparing', '准备中', elapsedSeconds=8, progress=98, progressKnown=False)
-    expect(status).to_have_text('准备中 · 00:08')
-    expect(bar).to_have_count(0)
+    expect(p.locator('.summary')).to_contain_text('已完成 30 / 149')
+    expect(p.locator('.total-bar')).to_have_attribute('aria-valuenow','30')
+    progress('resolving', '获取音轨', elapsedSeconds=8, progress=98, progressKnown=False)
+    expect(status).to_have_text('获取音轨 · 00:08')
+    expect(bar).to_be_visible()
+    assert bar.get_attribute('aria-valuenow') is None
     expect(status.locator('.spin')).to_be_visible()
     p.screenshot(path='.build/progress-preparing.png')
     progress('connecting', '连接中', elapsedSeconds=10)
     expect(status).to_have_text('连接中 · 00:10')
     progress('downloading', '下载中', downloadedBytes=1024, progressKnown=False)
     expect(job.locator('.transfer')).to_have_text('已下载 1.0 KB')
-    expect(bar).to_have_count(0)
+    expect(bar).to_be_visible()
+    assert bar.get_attribute('aria-valuenow') is None
     progress('downloading', '下载中', downloadedBytes=1024, totalBytes=1024000, progress=0.1, progressKnown=True)
     expect(status).to_have_text('下载中 <1%')
-    progress('downloading', '下载中', downloadedBytes=8100000, totalBytes=10000000, progress=81, progressKnown=True)
+    progress('downloading', '下载中', downloadedBytes=8100000, totalBytes=10000000, bytesPerSecond=3500000, progress=81, progressKnown=True)
     expect(bar).to_have_attribute('aria-valuenow', '81')
     expect(status).to_have_text('下载中 81%')
-    expect(job.locator('.transfer')).to_have_text('8.1 MB / 10.0 MB')
-    p.wait_for_function("""()=>{const b=document.querySelector('.bar');return b&&Math.abs(b.firstChild.getBoundingClientRect().width/b.getBoundingClientRect().width-.81)<.002}""")
+    expect(job.locator('.transfer')).to_have_text('8.1 MB / 10.0 MB · 3.5 MB/s')
+    p.wait_for_function("""()=>{const b=document.querySelector('.job .bar');return b&&Math.abs(b.firstChild.getBoundingClientRect().width/b.getBoundingClientRect().width-.81)<.002}""")
     p.screenshot(path='.build/progress-transfer.png')
     progress('downloading', '下载中', downloadedBytes=9995000, totalBytes=10000000, progress=99.95, progressKnown=True)
     expect(status).to_have_text('下载中 99%')
@@ -153,7 +163,8 @@ with sync_playwright() as pw:
     expect(job.locator('.transfer small')).to_have_count(0)
     progress('saving', '保存中', progressKnown=False)
     expect(status).to_have_text('保存中')
-    expect(bar).to_have_count(0)
+    expect(bar).to_be_visible()
+    assert bar.get_attribute('aria-valuenow') is None
     print('PASS startup, unknown size, first bytes, precise download percentage and separate conversion')
     button("偏好设置").click()
     expect(p.locator('.settings')).to_be_visible()
@@ -176,8 +187,43 @@ with sync_playwright() as pw:
     open_login.click()
     expect(button('已扫码，检查登录')).to_be_visible()
     p.evaluate("window.checkResult='ok'")
-    expect(account).to_have_text('已登录 B 站')
+    expect(account).to_have_text('林间来信')
+    expect(account.locator('img')).to_be_visible()
     expect(p.get_by_role('dialog')).to_be_hidden()
+    account.click()
+    expect(p.locator('.identity')).to_contain_text('UID 10086 · Lv.5 · 大会员')
+    p.locator('.el-message').last.wait_for(state="hidden")
+    p.screenshot(path='.build/114/account.png',animations='disabled')
+    assert p.evaluate('window.profiles')==1
+    p.evaluate("window.profileError=true")
+    button('刷新资料').click()
+    expect(p.get_by_role('status')).to_contain_text('暂时无法验证')
+    expect(account).to_have_text('林间来信')
+    p.evaluate("window.profileError=false;window.expired=true")
+    button('刷新资料').click()
+    expect(account).to_have_text('登录已失效')
+    expect(button('重新登录')).to_be_visible()
+    p.evaluate("window.expired=false")
+    button('刷新资料').click()
+    button('切换账号').click()
+    button('取消').click()
+    expect(account).to_have_text('林间来信')
+    p.evaluate("window.checkResult='waiting'")
+    button('切换账号').click()
+    button('退出并登录').click()
+    expect(account).to_have_text('等待登录确认')
+    p.evaluate("window.checkResult='ok'")
+    expect(account).to_have_text('林间来信')
+    p.locator('nav').get_by_text('下载队列').click()
+    p.evaluate("window.demo=true;window.statuses=['running','running','queued','queued','queued','queued']")
+    progress('downloading','下载中',downloadedBytes=8100000,totalBytes=10000000,bytesPerSecond=3500000,progress=81,progressKnown=True)
+    expect(p.locator('.track.job')).to_have_count(6)
+    expect(p.locator('.job .bar')).to_have_count(2)
+    assert p.locator('.view').evaluate('(v)=>v.scrollWidth===v.clientWidth')
+    p.locator('.el-message').last.wait_for(state="hidden")
+    p.screenshot(path='.build/114/small.png')
+    p.set_viewport_size({'width':1100,'height':760})
+    p.screenshot(path='.build/114/queue.png')
     account.click()
     button('退出登录').click()
     expect(account).to_have_text('登录 B 站')

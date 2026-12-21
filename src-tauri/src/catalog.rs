@@ -127,14 +127,34 @@ fn split(v: &Value, p: Option<usize>) -> Res<Vec<Track>> {
         })
         .collect())
 }
+// Only these fields may cross IPC. Do not persist the web response or session in the UI.
+fn profile_fields(info: &Value) -> Res<Value> {
+    if info["isLogin"] == false {
+        return Ok(json!({"status":"expired"}));
+    }
+    let uid = n(&info["mid"]);
+    let name = s(&info["uname"]);
+    if info["isLogin"] != true || uid == 0 || name.is_empty() {
+        return Err("账号资料不完整，请稍后刷新".into());
+    }
+    let avatar = crate::stream::image_url(&s(&info["face"])).map(|u| u.to_string());
+    let level = info["level_info"]["current_level"].as_u64();
+    let vip = info["vipStatus"]
+        .as_u64()
+        .or(info["vip"]["status"].as_u64())
+        .map(|v| v == 1);
+    Ok(
+        json!({"status":"verified","uid":uid.to_string(),"name":name,"avatar":avatar,"level":level,"vip":vip}),
+    )
+}
 pub struct Catalog<'a> {
-    client: Client,
+    pub(super) client: Client,
     cookie: &'a str,
     bin: &'a Path,
 }
 impl<'a> Catalog<'a> {
     pub fn new(cookie: &'a str, bin: &'a Path) -> Res<Self> {
-        let client=Client::builder().redirect(Policy::none()).timeout(Duration::from_secs(20))
+        let client=Client::builder().redirect(Policy::none()).connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(20))
         .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
         .build().map_err(|_|"网络初始化失败")?;
         Ok(Self {
@@ -143,10 +163,11 @@ impl<'a> Catalog<'a> {
             bin,
         })
     }
-    async fn api(&self, path: &str) -> Res<Value> {
+    pub(super) async fn api(&self, path: &str) -> Res<Value> {
         let mut r = self
             .client
             .get(format!("https://api.bilibili.com/{path}"))
+            .timeout(Duration::from_secs(20))
             .header("Referer", "https://www.bilibili.com/");
         if !self.cookie.is_empty() {
             r = r.header("Cookie", self.cookie)
@@ -160,6 +181,44 @@ impl<'a> Catalog<'a> {
             return Err(explain(&format!("{} {}", v["code"], s(&v["message"]))));
         }
         Ok(v["data"].clone())
+    }
+    pub async fn profile(&self) -> Res<Value> {
+        match self.api("x/web-interface/nav").await {
+            Ok(info) => profile_fields(&info),
+            Err(e) if e == AUTH => Ok(json!({"status":"expired"})),
+            Err(_) => Err("暂时无法获取账号资料，请稍后刷新".into()),
+        }
+    }
+    pub async fn resolve_part(&self, track: &mut Track) -> Res<()> {
+        if !bv(&track.bv) {
+            return Err("视频编号无效".into());
+        }
+        if track.cid != 0 && track.duration > 0 && !track.artist.is_empty() {
+            return Ok(());
+        }
+        let v = self
+            .api(&format!("x/web-interface/view?bvid={}", track.bv))
+            .await?;
+        let part = track.part.max(1);
+        let t = split(&v, Some(part))?
+            .into_iter()
+            .nth(part - 1)
+            .ok_or("分 P 不存在")?;
+        if t.bv != track.bv || t.cid == 0 || (track.cid > 0 && t.cid != track.cid) {
+            return Err("视频信息已变更".into());
+        }
+        track.cid = t.cid;
+        track.duration = t.duration;
+        if !t.artist.is_empty() {
+            track.artist = t.artist;
+        }
+        if track.cover.is_empty() {
+            track.cover = t.cover;
+        }
+        if track.title == track.bv {
+            track.title = t.title;
+        }
+        Ok(())
     }
     pub async fn lookup(&self, input: &str) -> Res<Vec<Track>> {
         let mut u = parse(input)?;
@@ -436,6 +495,22 @@ impl<'a> Catalog<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn account_whitelist_and_expiry() {
+        let info = json!({"isLogin":true,"mid":123,"uname":"测试","vipStatus":1,"level_info":{"current_level":4},
+            "face":"http://i0.hdslb.com/bfs/face/avatar.jpg","wallet":{"balance":100},"other":"private"});
+        let v = profile_fields(&info).unwrap();
+        assert_eq!(
+            v,
+            json!({"status":"verified","uid":"123","name":"测试","level":4,"vip":true,
+            "avatar":"https://i0.hdslb.com/bfs/face/avatar.jpg"})
+        );
+        assert_eq!(
+            profile_fields(&json!({"isLogin":false})).unwrap()["status"],
+            "expired"
+        );
+        assert!(profile_fields(&json!({})).is_err());
+    }
     #[test]
     fn input() {
         for bad in [

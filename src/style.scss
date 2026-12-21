@@ -110,16 +110,28 @@ main>.note{margin:0 38px 15px}
 .job-status{display:flex;align-items:center;gap:6px;white-space:nowrap;min-width:100px;justify-content:flex-end;
  .spin{color:var(--accent)}
 }
-.transfer{min-height:16px;max-width:480px;gap:10px;
- small{flex:none}
-}
-.bar{height:4px;flex:1;background:#f4eeea;overflow:hidden;border-radius:5px;
- i{height:100%;display:block;background:var(--accent);transition:width .2s}
- &.encoding i{background:#198969}
-}
 .settings{h2{margin:18px 0 6px}.row{padding:18px 0;border-bottom:1px solid var(--line)}.meta{gap:6px}}
 .login-actions{margin-top:12px;button{flex:1;min-height:40px;padding:0 10px}}
 .el-dialog{padding:24px!important;border-radius:18px!important;p{margin-bottom:14px}}
 .spin{animation:spin 1s linear infinite;width:16px}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:990px){aside{width:174px;padding-inline:10px}.view,header{padding-inline:25px}.hero .art{width:175px;top:22px}.options{gap:10px}.brand{font-size:19px}}
+.account{max-width:225px;height:35px;span{overflow:hidden;text-overflow:ellipsis}}
+.avatar{display:grid;place-items:center;border-radius:50%;height:23px;width:23px;flex:none;object-fit:cover;background:var(--warm);color:var(--accent)}
+.identity{margin:3px 0 20px;.avatar{width:50px;height:50px}.meta b{font-weight:600;font-size:16px}}
+.queue-head{position:sticky;top:-2px;background:white;z-index:2;padding-block:1px}
+.summary{margin:18px 0 6px;padding:14px 16px 16px;background:#f9f8f6;border-radius:12px;font-variant-numeric:tabular-nums;
+ b{font-size:13px;font-weight:610}
+ .row>small:last-child{color:#b94021;font-weight:600}
+}
+.total-bar,.bar{height:5px;background:#ede9e6;border-radius:6px;overflow:hidden;
+ i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .2s}
+}
+.total-bar{margin-top:10px}
+.transfer{display:flex;flex-direction:column;align-items:stretch;gap:7px;margin-top:3px;min-height:5px;max-width:100%}
+.bar{flex:none;
+ &.encoding i{background:#198969}
+ &.indeterminate i{width:38%;animation:travel 1.35s ease-in-out infinite alternate}
+}
+@keyframes travel{from{transform:translateX(0)}to{transform:translateX(164%)}}
+@media(prefers-reduced-motion:reduce){.bar.indeterminate i,.spin{animation:none}.bar.indeterminate i{width:100%;background:repeating-linear-gradient(115deg,#f47854 0 6px,#fbdac9 6px 12px)}}

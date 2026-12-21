@@ -2,7 +2,7 @@
 import {ref,computed,onMounted,onUnmounted,watch} from 'vue'
 import {ElMessage,ElMessageBox,ElCheckbox,ElDialog,ElSwitch,ElSelect,ElOption,ElInput} from 'element-plus'
 import {AudioLines,Plus,ClipboardPaste,FolderOpen,Headphones,ArrowRight,ArrowUpRight,Download,Play,Pause,History,Settings2,Trash2,RotateCw,CircleHelp,ListMusic,Search,ChevronRight,UserRound,X,Check,FileAudio2,LoaderCircle,TriangleAlert,Link2,Layers3,ChevronDown,Music2,LogOut,SquareArrowOutUpRight} from 'lucide-vue-next'
-import {api,type Snapshot,type Job,type Catalog,type Options} from './api'
+import {api,type Profile,type Snapshot,type Job,type Catalog,type Options} from './api'
 import Art from './Art.vue'
 type Page='new'|'queue'|'history'|'settings'
 const nav=[{id:'new',label:'提取音频',icon:Plus},{id:'queue',label:'下载队列',icon:ListMusic},{id:'history',label:'下载历史',icon:History}] as const
@@ -44,12 +44,53 @@ function statusText(job:Job){
   const percent=job.progress>0&&job.progress<1?'<1':Math.floor(job.progress)
   return job.label+' '+percent+'%'
  }
- if(job.elapsedSeconds&&(job.stage==='preparing'||job.stage==='connecting'))return job.label+' · '+duration(job.elapsedSeconds)
+ if(job.elapsedSeconds&&['preparing','starting','resolving','connecting','cover'].includes(job.stage||''))return job.label+' · '+duration(job.elapsedSeconds)
  return job.label
 }
 function msg(e:unknown){return e instanceof Error?e.message:String(e)}
 function fail(e:unknown){ElMessage.error(msg(e))}
 async function safe(op:string,data={}){try{await api(op,data)}catch(e){fail(e)}}
+const queue=computed(()=>state.value?.queue)
+const profile=ref<Profile>(),loadingProfile=ref(false),profileError=ref(''),avatarError=ref(false)
+const user=computed(()=>profile.value?.status==='verified'?profile.value:undefined)
+const expired=computed(()=>profile.value?.status==='expired')
+const accountLabel=computed(()=>{
+ if(!state.value?.logged)return waiting.value?'等待登录确认':'登录 B 站'
+ return user.value?.name||(expired.value?'登录已失效':loadingProfile.value?'正在验证账号':'登录待验证')
+})
+let profileRequest=0,profileAt=0
+function clearProfile(){
+ profileRequest++
+ profile.value=undefined
+ profileError.value=''
+ avatarError.value=false
+ loadingProfile.value=false
+ profileAt=0
+}
+async function getProfile(){
+ if(!state.value?.logged||loadingProfile.value)return
+ const id=++profileRequest
+ loadingProfile.value=true
+ profileError.value=''
+ try{
+  const value=await api<Profile>('profile')
+  if(id!==profileRequest)return
+  profile.value=value
+  avatarError.value=false
+ }catch{
+  if(id===profileRequest)profileError.value='暂时无法验证账号，登录信息仍保留在本机。'
+ }finally{
+  if(id===profileRequest){loadingProfile.value=false;profileAt=Date.now()}
+ }
+}
+watch(()=>state.value?.logged,logged=>{
+ clearProfile()
+ if(logged)void getProfile()
+})
+function openAccount(){
+ auth.value=true
+ if(Date.now()-profileAt>60000)void getProfile()
+}
 let timer=0,loginTimer=0,fetching=false
 const opening=ref(false),checking=ref(false),loginFeedback=ref('')
 async function refresh(){
@@ -159,7 +200,7 @@ async function check(manual=false){
   }
   loginFeedback.value=''
   auth.value=false
-  ElMessage.success('已登录 B 站')
+  ElMessage.success('已获取登录信息，正在验证账号')
   await refresh()
   if(error.value.includes('登录')&&text.value)await parse()
  }catch(e){
@@ -169,7 +210,16 @@ async function check(manual=false){
  }finally{checking.value=false}
 }
 function checkOnFocus(){void check()}
-async function logout(){await safe('logout');waiting.value=false;auth.value=false;remember.value=false;loginFeedback.value='';await refresh()}
+async function logout(switching=false){
+ if(switching){
+  try{await ElMessageBox.confirm('将退出当前账号、移除已保存的登录信息并暂停队列。登录新账号后可手动继续。','切换账号',{confirmButtonText:'退出并登录',cancelButtonText:'取消'})}catch{return}
+ }
+ try{await api('logout')}catch(e){fail(e);await refresh();return}
+ clearProfile()
+ waiting.value=false;auth.value=switching;remember.value=false;loginFeedback.value=''
+ await refresh()
+ if(switching)await login()
+}
 const watchingQueue=computed(()=>page.value==='queue'&&!!state.value?.active)
 function scheduleRefresh(){
  clearInterval(timer)
@@ -199,7 +249,10 @@ onUnmounted(()=>{
   <nav><button @click="safe('folder')"><FolderOpen/>保存目录</button><button @click="safe('help')"><CircleHelp/>操作手册<ArrowUpRight class="end" :size="14"/></button><button :class="{active:page==='settings'}" @click="change('settings')"><Settings2/>偏好设置</button></nav>
  </aside>
  <main>
-  <header data-tauri-drag-region><strong>{{pages}}</strong><button class="account" @click="auth=true"><UserRound :size="15"/>{{state?.logged?'已登录 B 站':waiting?'等待登录确认':'登录 B 站'}}<ChevronDown :size="13"/></button></header>
+  <header data-tauri-drag-region><strong>{{pages}}</strong><button class="account" @click="openAccount">
+   <img v-if="user?.avatar&&!avatarError" class="avatar" :src="user.avatar" alt="" referrerpolicy="no-referrer" @error="avatarError=true">
+   <UserRound v-else :size="15"/><span>{{accountLabel}}</span><ChevronDown :size="13"/>
+  </button></header>
   <div v-if="state?.notice" class="note"><TriangleAlert/>{{state.notice}}<button :disabled="filtering" @click="action('resume')">继续队列</button></div>
   <section v-if="page==='new'" class="view">
    <div class="hero" :class="{compact:cat}">
@@ -254,9 +307,10 @@ onUnmounted(()=>{
     <div class="row"><div class="meta"><b>跳过已下载</b><small>按目录、曲目、格式和码率识别已导出的文件。</small></div><el-switch :model-value="opts.skip" @change="v=>prefs({skip:!!v})"/></div>
     <h2>任务</h2>
     <div class="row"><div class="meta"><b>同时下载</b><small>网络不稳定时建议改为 1 个任务。</small></div><el-select :model-value="opts.concurrency" style="width:108px" @change="v=>prefs({concurrency:v})"><el-option v-for="r in [1,2]" :key="r" :label="r+' 个任务'" :value="r"/></el-select></div>
-    <div class="row"><div class="meta"><b>BiliAudio 1.1.3 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
+    <div class="row"><div class="meta"><b>BiliAudio 1.1.4 · 本地版</b><small>仅处理你有权下载和转换的内容。转码不会提升源音质。</small></div><button @click="safe('help')">操作手册<ArrowUpRight :size="14"/></button></div>
   </section>
-  <section v-else class="view">
+  <section v-else :key="page" class="view">
+   <div class="queue-head">
    <div class="row actions">
     <el-input v-model="search" clearable placeholder="搜索标题、合集或 UP 主" style="width:236px"><template #prefix><Search :size="15"/></template></el-input>
     <span class="spacer"></span>
@@ -267,16 +321,28 @@ onUnmounted(()=>{
     </template>
     <button v-else :disabled="filtering||!jobs.length" @click="askClear"><Trash2/>清空历史</button>
    </div>
+   <div v-if="page==='queue'&&queue?.total" class="summary">
+    <div class="row">
+     <b>已完成 {{queue.completed}} / {{queue.total}}</b>
+     <small v-if="queue.running">{{queue.running}} 项进行中</small>
+     <small v-if="state?.failed" class="bad">{{state.failed}} 项失败</small>
+     <span class="spacer"></span>
+     <small>{{Math.floor(queue.completed*100/queue.total)}}%</small>
+    </div>
+    <div class="total-bar" role="progressbar" aria-label="本轮队列完成数" :aria-valuenow="queue.completed" :aria-valuemax="queue.total" aria-valuemin="0"><i :style="{width:queue.completed*100/queue.total+'%'}"/></div>
+   </div>
+   </div>
    <p class="filter-hint" v-if="filtering">{{page==='history'?'清除搜索后才能清空全部历史。':'清除搜索后才能批量操作队列。'}}</p>
-   <div v-if="!jobs.length" class="empty"><div class="glyph"><FileAudio2 :size="25"/></div><b>{{search?'没有匹配的任务':page==='queue'?'队列里没有任务':'还没有下载记录'}}</b><button v-if="!search" class="link" @click="change('new')">去提取音频<ArrowRight :size="15"/></button></div>
+   <div v-if="page==='queue'&&!filtering&&!jobs.length&&queue?.total&&queue.completed===queue.total" class="empty"><div class="glyph"><Check/></div><b>本轮任务已全部完成</b><button class="link" @click="change('history')">查看下载历史<ArrowRight :size="15"/></button></div>
+   <div v-else-if="!jobs.length" class="empty"><div class="glyph"><FileAudio2 :size="25"/></div><b>{{search?'没有匹配的任务':page==='queue'?'队列里没有任务':'还没有下载记录'}}</b><button v-if="!search" class="link" @click="change('new')">去提取音频<ArrowRight :size="15"/></button></div>
    <div v-for="j in jobs" :key="j.id" class="row track job">
     <div class="cover"><FileAudio2/><img v-if="j.track.cover" :src="j.track.cover" referrerpolicy="no-referrer" loading="lazy" @error="e=>(e.target as HTMLImageElement).style.display='none'"></div>
     <div class="meta"><b :title="j.file||j.track.title">{{j.track.title}}</b>
      <small>{{j.options.format.toUpperCase()}} · {{j.options.rate}} kbps · {{j.track.artist||j.track.bv}} · {{new Date(j.created*1000).toLocaleDateString()}}</small>
      <p v-if="j.message" class="reason">{{j.message}}</p>
-     <div v-if="j.status==='running'&&(j.progressKnown||j.downloadedBytes)" class="transfer row">
-      <div v-if="j.progressKnown" :key="j.stage" class="bar" :class="{encoding:j.stage==='transcoding'}" role="progressbar" :aria-label="j.label" :aria-valuenow="j.progress" aria-valuemin="0" aria-valuemax="100"><i :style="{width:j.progress+'%'}"/></div>
-      <small v-if="j.downloadedBytes">{{j.totalBytes?'':'已下载 '}}{{sizeText(j.downloadedBytes)}}<template v-if="j.totalBytes"> / {{sizeText(j.totalBytes)}}</template></small>
+     <div v-if="j.status==='running'" class="transfer">
+      <div :key="j.stage" class="bar" :class="{encoding:j.stage==='transcoding',indeterminate:!j.progressKnown}" role="progressbar" :aria-label="j.label" :aria-valuenow="j.progressKnown?j.progress:undefined" aria-valuemin="0" aria-valuemax="100"><i :style="j.progressKnown?{width:j.progress+'%'}:undefined"/></div>
+      <small v-if="j.downloadedBytes">{{j.totalBytes?'':'已下载 '}}{{sizeText(j.downloadedBytes)}}<template v-if="j.totalBytes"> / {{sizeText(j.totalBytes)}}</template><template v-if="j.bytesPerSecond!=null"> · {{sizeText(j.bytesPerSecond)}}/s</template></small>
      </div>
     </div>
     <small class="job-status" :class="{ok:j.status==='done',bad:j.status==='failed'}">
@@ -284,7 +350,7 @@ onUnmounted(()=>{
     </small>
     <div class="row buttons">
      <template v-if="j.status==='done'"><button title="播放" @click="show(j,true)"><Play/></button><button title="打开所在文件夹" @click="show(j)"><FolderOpen/></button></template>
-     <button v-else-if="j.status==='auth'" @click="auth=true">登录</button>
+     <button v-else-if="j.status==='auth'" @click="openAccount">登录</button>
      <button v-else-if="j.status==='paused'" title="继续" @click="action('resume',j.id)"><Play/></button>
      <button v-else-if="['failed','missing'].includes(j.status)" title="重试" @click="action('retry',j.id)"><RotateCw/></button>
      <button v-else title="暂停" :disabled="j.status==='stopping'" @click="action('pause',j.id)"><Pause/></button>
@@ -304,9 +370,22 @@ onUnmounted(()=>{
  </el-dialog>
  <el-dialog v-model="auth" title="B 站账号" width="426px" align-center>
    <template v-if="state?.logged">
-    <p>已获取 B 站登录状态。{{state.remember?'登录凭据保存在系统凭据存储。':'应用退出后需要重新登录。'}}</p>
-    <p>登录失效时请先退出再登录。退出会暂停当前下载任务。</p>
-    <button class="outline" @click="logout"><LogOut :size="15"/>退出登录</button>
+    <div v-if="user" class="row identity">
+     <img v-if="user.avatar&&!avatarError" class="avatar" :src="user.avatar" referrerpolicy="no-referrer" alt="" @error="avatarError=true">
+     <div v-else class="avatar"><UserRound/></div>
+     <div class="meta"><b :title="user.name">{{user.name}}</b>
+      <small>UID {{user.uid}}<template v-if="user.level!=null"> · Lv.{{user.level}}</template><template v-if="user.vip"> · 大会员</template></small>
+     </div>
+    </div>
+    <p v-if="loadingProfile" role="status">正在向 B 站验证登录状态…</p>
+    <p v-else-if="profileError" role="status">{{profileError}}</p>
+    <p v-else-if="expired" class="bad" role="status">B 站登录已失效，请重新登录。</p>
+    <p>{{state.remember?'登录凭据保存在系统凭据存储。':'应用退出后需要重新登录。'}}退出登录会暂停队列。</p>
+    <div class="row login-actions">
+     <button :disabled="loadingProfile" @click="getProfile"><RotateCw :size="14"/>刷新资料</button>
+     <button class="outline" @click="logout(true)">{{expired?'重新登录':'切换账号'}}</button>
+     <button class="outline" @click="logout()"><LogOut :size="15"/>退出登录</button>
+    </div>
    </template>
    <template v-else>
     <p>公开内容可以直接解析。需要登录时，在 B 站官方页面扫码，并在手机上确认登录。请等待窗口自动关闭。</p>

@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 root = Path(__file__).resolve().parents[1]
 html = (root/'docs/guide.html').read_text(encoding='utf-8')
-for filename in ('home.png','selection.png'):
+for filename in ('home.png','selection.png','queue.png'):
     encoded = b64encode((root/'docs/images'/filename).read_bytes()).decode()
     html=html.replace('images/'+filename,'data:image/png;base64,'+encoded)
 file = root/'src-tauri/bin/guide.html'

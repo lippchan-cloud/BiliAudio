@@ -5,6 +5,7 @@ mod model;
 mod platform;
 mod queue;
 mod session;
+mod stream;
 use fs2::FileExt;
 use model::*;
 use queue::{Core, State};
@@ -53,6 +54,7 @@ enum Request {
         play: bool,
     },
     Login,
+    Profile,
     Check {
         remember: bool,
     },
@@ -206,6 +208,17 @@ async fn dispatch(app: AppHandle, core: Arc<Core>, request: Request) -> Res<Valu
             Ok(json!(text))
         }
         Request::Help => open(&core.bin.join("guide.html"), false),
+        Request::Profile => {
+            let cookie = core.cookie();
+            if cookie.is_empty() {
+                return Ok(json!({"status":"expired"}));
+            }
+            let profile = catalog::Catalog::new(&cookie, &core.bin)?.profile().await?;
+            if lock().cookie != cookie {
+                return Err("账号已切换，请刷新".into());
+            }
+            Ok(profile)
+        }
         Request::Login => {
             session::open(&app)?;
             Ok(Value::Null)

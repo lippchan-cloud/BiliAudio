@@ -19,6 +19,9 @@ pub fn now() -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Progress {
     Preparing,
+    Resolving,
+    Starting,
+    Cover,
     Connecting,
     Downloading { bytes: u64, total: Option<u64> },
     Downloaded,
@@ -30,16 +33,50 @@ struct Running {
     stop: oneshot::Sender<()>,
     started: Instant,
     progress: Progress,
+    sample: Option<(Instant, u64)>,
+    speed: Option<u64>,
 }
 
 impl Running {
+    fn update(&mut self, progress: Progress, now: Instant) {
+        // The first byte counter may already include a partial file from an earlier run.
+        if let Progress::Downloading { bytes, .. } = progress {
+            match self.sample {
+                Some((at, previous)) if previous <= bytes => {
+                    let dt = now.duration_since(at);
+                    if dt >= Duration::from_millis(200) {
+                        self.speed = Some(((bytes - previous) as f64 / dt.as_secs_f64()) as u64);
+                        self.sample = Some((now, bytes));
+                    }
+                }
+                _ => {
+                    self.sample = Some((now, bytes));
+                    self.speed = None;
+                }
+            }
+        } else {
+            self.sample = None;
+            self.speed = None;
+        }
+        self.progress = progress;
+    }
     fn annotate(&self, v: &mut Value) {
         let (stage, label, percent) = match self.progress {
-            Progress::Preparing => ("preparing", "准备中", None),
+            Progress::Preparing => ("preparing", "检查目录", None),
+            Progress::Resolving => ("resolving", "获取音轨", None),
+            Progress::Starting => ("starting", "启动下载器", None),
+            Progress::Cover => ("cover", "获取封面", None),
             Progress::Connecting => ("connecting", "连接中", None),
             Progress::Downloading { bytes, total } => {
                 let total = total.filter(|&n| n > 0 && n >= bytes);
                 v["downloadedBytes"] = json!(bytes);
+                if let Some((at, _)) = self.sample {
+                    v["bytesPerSecond"] = json!(if at.elapsed() >= Duration::from_secs(2) {
+                        Some(0)
+                    } else {
+                        self.speed
+                    });
+                }
                 v["totalBytes"] = json!(total);
                 (
                     "downloading",
@@ -74,6 +111,7 @@ pub struct State {
     pub notice: String,
     running: HashMap<String, Running>,
     pub busy: bool,
+    completed: usize,
 }
 pub struct Core {
     pub state: Mutex<State>,
@@ -95,6 +133,9 @@ fn setting(db: &Connection, k: &str, v: &str) -> Res<()> {
     )
     .map_err(|_| DB_ERROR)?;
     Ok(())
+}
+fn in_queue(job: &Job) -> bool {
+    !matches!(job.status.as_str(), "done" | "missing")
 }
 impl State {
     pub fn init(db: Connection, dir: PathBuf) -> rusqlite::Result<Self> {
@@ -136,7 +177,13 @@ impl State {
             }
         }
         jobs.sort_by_key(|j| j.created);
+        let completed = if jobs.iter().any(in_queue) {
+            read("queue_completed").parse::<usize>().unwrap_or_default()
+        } else {
+            0
+        };
         Ok(Self {
+            completed,
             db,
             jobs,
             opts,
@@ -202,10 +249,13 @@ impl State {
         json!({"id":self.catalog_id,"rows":tracks,"options":self.opts,"notice":self.notice})
     }
     pub fn snapshot(&self) -> Value {
-        let jobs: Vec<_> = self
-            .jobs
-            .iter()
-            .rev()
+        // Active workers first, then the same FIFO order as take(). History stays newest first.
+        let mut pending: Vec<_> = self.jobs.iter().filter(|j| in_queue(j)).collect();
+        pending.sort_by_key(|j| !matches!(j.status.as_str(), "running" | "stopping"));
+        let total = self.completed.saturating_add(pending.len());
+        let jobs: Vec<_> = pending
+            .into_iter()
+            .chain(self.jobs.iter().rev().filter(|j| !in_queue(j)))
             .map(|j| {
                 let mut v = serde_json::to_value(j).unwrap();
                 if let Some(active) = self.running.get(&j.id) {
@@ -225,7 +275,8 @@ impl State {
                 v
             })
             .collect();
-        json!({"jobs":jobs,"options":self.opts,"logged":!self.cookie.is_empty(),"remember":self.remember,
+        json!({"jobs":jobs,"options":self.opts,
+            "queue":{"completed":self.completed,"total":total,"running":self.running.len()},"logged":!self.cookie.is_empty(),"remember":self.remember,
             "canPause": self.jobs.iter().any(|j| matches!(j.status.as_str(),"queued"|"running")),
             "canResume": self.jobs.iter().any(|j| matches!(j.status.as_str(),"paused"|"auth")),
             "active":self.jobs.iter().filter(|j|matches!(j.status.as_str(),"queued"|"running"|"stopping")).count(),
@@ -267,7 +318,14 @@ impl State {
             save(&transaction, &j)?;
             added.push(j)
         }
+        let reset = !added.is_empty() && !self.jobs.iter().any(in_queue);
+        if reset {
+            setting(&transaction, "queue_completed", "0")?;
+        }
         transaction.commit().map_err(|_| DB_ERROR)?;
+        if reset {
+            self.completed = 0;
+        }
         let count = added.len();
         self.jobs.extend(added);
         Ok(count)
@@ -313,6 +371,16 @@ impl State {
                 }
             });
             return Ok(());
+        }
+        if action == "retry"
+            && !self.jobs.iter().any(in_queue)
+            && self
+                .jobs
+                .iter()
+                .any(|j| j.id == id && j.status == "missing")
+        {
+            setting(&self.db, "queue_completed", "0")?;
+            self.completed = 0;
         }
         if action == "resume" {
             self.notice.clear()
@@ -363,6 +431,8 @@ impl State {
                 stop: tx,
                 started: Instant::now(),
                 progress: Progress::Preparing,
+                sample: None,
+                speed: None,
             },
         );
         Some((j.clone(), rx))
@@ -398,7 +468,20 @@ impl State {
                 j.message.clear();
             }
         }
-        if save(&self.db, j).is_err() {
+        let persisted = if j.status == "done" {
+            self.completed = self.completed.saturating_add(1);
+            self.db
+                .transaction()
+                .map_err(|_| DB_ERROR.to_owned())
+                .and_then(|tx| {
+                    save(&tx, j)?;
+                    setting(&tx, "queue_completed", &self.completed.to_string())?;
+                    tx.commit().map_err(|_| DB_ERROR.into())
+                })
+        } else {
+            save(&self.db, j)
+        };
+        if persisted.is_err() {
             self.notice = DB_ERROR.into()
         }
         if limited {
@@ -413,7 +496,7 @@ impl Core {
     }
     pub fn progress(&self, id: &str, progress: Progress) {
         if let Some(active) = self.state.lock().unwrap().running.get_mut(id) {
-            active.progress = progress;
+            active.update(progress, Instant::now());
         }
     }
     pub async fn schedule(self: Arc<Self>) {
@@ -438,6 +521,64 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_counts_and_speed_do_not_include_history_or_old_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut q = State::init(Connection::open_in_memory().unwrap(), dir.path().into()).unwrap();
+        q.catalog_id = "s".into();
+        q.tracks = (1..=4)
+            .map(|part| Track {
+                part,
+                ..Default::default()
+            })
+            .collect();
+        q.add("s", &[0, 1, 2]).unwrap();
+        q.action(&q.jobs[0].id.clone(), "pause").unwrap();
+        let (job, _rx) = q.take().unwrap();
+        let running = q.running.get_mut(&job.id).unwrap();
+        let now = Instant::now();
+        running.update(
+            Progress::Downloading {
+                bytes: 5000,
+                total: None,
+            },
+            now - Duration::from_millis(500),
+        );
+        assert_eq!(running.speed, None);
+        running.update(
+            Progress::Downloading {
+                bytes: 6000,
+                total: None,
+            },
+            now,
+        );
+        assert_eq!(q.snapshot()["jobs"][0]["bytesPerSecond"], 2000);
+        assert_eq!(q.snapshot()["jobs"][0]["id"], job.id);
+        assert_eq!(
+            q.snapshot()["queue"],
+            json!({"completed":0,"total":3,"running":1})
+        );
+        q.finish(
+            &job.id,
+            Some(Ok((job.track, PathBuf::new(), String::new()))),
+        );
+        q.action(&q.jobs[0].id.clone(), "remove").unwrap();
+        assert_eq!(
+            q.snapshot()["queue"],
+            json!({"completed":1,"total":2,"running":0})
+        );
+        let (job, _rx) = q.take().unwrap();
+        q.finish(
+            &job.id,
+            Some(Ok((job.track, PathBuf::new(), String::new()))),
+        );
+        assert_eq!(q.snapshot()["queue"]["completed"], 2);
+        q.add("s", &[3]).unwrap();
+        assert_eq!(
+            q.snapshot()["queue"],
+            json!({"completed":0,"total":1,"running":0})
+        );
+    }
     #[test]
     fn first_snapshot_and_resume_wait_for_real_bytes() {
         let dir = tempfile::tempdir().unwrap();
@@ -574,6 +715,10 @@ mod tests {
         q.take();
         drop(q);
         let mut q = State::init(Connection::open(db).unwrap(), dir.path().into()).unwrap();
+        assert_eq!(
+            q.snapshot()["queue"],
+            json!({"completed":1,"total":2,"running":0})
+        );
         assert_eq!(q.jobs[0].status, "done");
         assert_eq!(q.jobs[1].status, "paused");
         q.action("", "resume").unwrap();
